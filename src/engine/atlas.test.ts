@@ -4,6 +4,7 @@ import {
   evaluateLorenzAt,
   filterAssetsForMethodology,
   isGlobalStablecoinAsset,
+  STABLECOIN_POLICY_NOTES,
 } from './lorenzGini';
 import {
   classifyQuadrant,
@@ -90,17 +91,51 @@ describe('Lorenz & Gini Concentration Engine', () => {
     expect(single.nakamoto50Count).toBe(1);
   });
 
-  it('excludes global fiat stablecoins accurately when methodology toggle is active', () => {
-    const sample: MarketAsset[] = [
+  it('classifies all 7 cited stablecoin/synthetic-dollar IDs and recomputes Lorenz Gini consistently across toggle states', () => {
+    const fixture: MarketAsset[] = [
       { id: 'tether', symbol: 'usdt', name: 'Tether', sector: 'ecosystem', priceUsd: 1, marketCapUsd: 170e9, fdvUsd: 178e9, volume24hUsd: 140e9, priceChange24hPct: 0 },
       { id: 'usd-coin', symbol: 'usdc', name: 'USDC', sector: 'ecosystem', priceUsd: 1, marketCapUsd: 68e9, fdvUsd: 68e9, volume24hUsd: 33e9, priceChange24hPct: 0 },
+      { id: 'usd1-wlfi', symbol: 'usd1', name: 'USD1', sector: 'ecosystem', priceUsd: 1, marketCapUsd: 2.1e9, fdvUsd: 2.1e9, volume24hUsd: 1.6e9, priceChange24hPct: 0 },
+      { id: 'global-dollar', symbol: 'usdg', name: 'Global Dollar', sector: 'ecosystem', priceUsd: 1, marketCapUsd: 2.5e9, fdvUsd: 2.5e9, volume24hUsd: 760e6, priceChange24hPct: 0 },
+      { id: 'sofiusd', symbol: 'sofid', name: 'SoFiUSD', sector: 'ecosystem', priceUsd: 1, marketCapUsd: 410e6, fdvUsd: 410e6, volume24hUsd: 420e6, priceChange24hPct: 0 },
+      { id: 'usdgo', symbol: 'usdgo', name: 'USDGO', sector: 'ecosystem', priceUsd: 1, marketCapUsd: 950e6, fdvUsd: 950e6, volume24hUsd: 39e6, priceChange24hPct: 0 },
+      { id: 'euro-coin', symbol: 'eurc', name: 'EURC', sector: 'ecosystem', priceUsd: 1.08, marketCapUsd: 512e6, fdvUsd: 512e6, volume24hUsd: 95e6, priceChange24hPct: 0.1 },
+      { id: 'societe-generale-forge-eurcv', symbol: 'eurcv', name: 'EUR CoinVertible', sector: 'ecosystem', priceUsd: 1.08, marketCapUsd: 185e6, fdvUsd: 185e6, volume24hUsd: 194e6, priceChange24hPct: 0.05 },
+      { id: 'ethena-staked-usde', symbol: 'susde', name: 'Ethena Staked USDe', sector: 'ecosystem', priceUsd: 1.26, marketCapUsd: 992e6, fdvUsd: 992e6, volume24hUsd: 42e6, priceChange24hPct: 0 },
       { id: 'solana', symbol: 'sol', name: 'Solana', sector: 'ecosystem', priceUsd: 54, marketCapUsd: 31e9, fdvUsd: 34e9, volume24hUsd: 10e9, priceChange24hPct: -5 },
-      { id: 'jupiter-exchange-solana', symbol: 'jup', name: 'Jupiter', sector: 'defi', priceUsd: 0.17, marketCapUsd: 500e6, fdvUsd: 1.7e9, volume24hUsd: 80e6, priceChange24hPct: 4 },
+      { id: 'jupiter-exchange-solana', symbol: 'jup', name: 'Jupiter', sector: 'ecosystem', priceUsd: 0.17, marketCapUsd: 500e6, fdvUsd: 1.7e9, volume24hUsd: 80e6, priceChange24hPct: 4 },
     ];
-    expect(isGlobalStablecoinAsset(sample[0])).toBe(true);
-    expect(isGlobalStablecoinAsset(sample[2])).toBe(false);
-    const nativeOnly = filterAssetsForMethodology(sample, true);
-    expect(nativeOnly.map((a) => a.symbol)).toEqual(['sol', 'jup']);
+
+    expect(isGlobalStablecoinAsset(fixture[0])).toBe(true);
+    expect(isGlobalStablecoinAsset(fixture[2])).toBe(true); // usd1-wlfi
+    expect(isGlobalStablecoinAsset(fixture[3])).toBe(true); // global-dollar
+    expect(isGlobalStablecoinAsset(fixture[4])).toBe(true); // sofiusd
+    expect(isGlobalStablecoinAsset(fixture[5])).toBe(true); // usdgo
+    expect(isGlobalStablecoinAsset(fixture[6])).toBe(true); // euro-coin
+    expect(isGlobalStablecoinAsset(fixture[7])).toBe(true); // eurcv
+    expect(isGlobalStablecoinAsset(fixture[8])).toBe(false); // ethena-staked-usde retained
+    expect(STABLECOIN_POLICY_NOTES['ethena-staked-usde'].includedWhenExcluded).toBe(true);
+
+    const excludedList = filterAssetsForMethodology(fixture, true);
+    expect(excludedList.map((a) => a.id)).toEqual([
+      'ethena-staked-usde',
+      'solana',
+      'jupiter-exchange-solana',
+    ]);
+    const includedList = filterAssetsForMethodology(fixture, false);
+    expect(includedList.length).toBe(11);
+
+    const excludedLorenz = computeLorenzAnalysis(
+      excludedList.map((a) => ({ label: a.name, symbol: a.symbol, value: a.volume24hUsd })),
+    );
+    const includedLorenz = computeLorenzAnalysis(
+      includedList.map((a) => ({ label: a.name, symbol: a.symbol, value: a.volume24hUsd })),
+    );
+    expect(excludedLorenz.assetCount).toBe(3);
+    expect(excludedLorenz.totalValue).toBeCloseTo(10_122_000_000, -3);
+    expect(excludedLorenz.gini).toBeGreaterThan(0.6);
+    expect(includedLorenz.assetCount).toBe(11);
+    expect(includedLorenz.gini).not.toBeCloseTo(excludedLorenz.gini, 3);
   });
 });
 

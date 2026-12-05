@@ -26,6 +26,7 @@ interface StoryCardRailProps {
   methodologyNote: string;
   provenanceLine: string;
   svgRef: React.RefObject<SVGSVGElement | null>;
+  svgVersion: number;
   lorenz: LorenzAnalysis;
   sectors: SectorSummary[];
   cohorts: SurvivalCohortSummary[];
@@ -48,6 +49,7 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
   methodologyNote,
   provenanceLine,
   svgRef,
+  svgVersion,
   lorenz,
   sectors,
   cohorts,
@@ -67,7 +69,7 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
 
   const buildSvgString = (): string | null => {
     const svg = svgRef.current;
-    if (!svg) return null;
+    if (!svg || !svg.innerHTML.trim()) return null;
     const vb = svg.getAttribute('viewBox')?.split(' ').map(Number) ?? [760, 420];
     const vw = vb[2] || 760;
     const vh = vb[3] || 420;
@@ -83,17 +85,22 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
     });
   };
 
-  // Keep live SVG preview synchronized with the exact export renderer
+  // Drive preview strictly from node readiness and DOM mutations (never fixed timeouts)
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const syncPreview = () => {
       const svgStr = buildSvgString();
-      if (!svgStr) {
-        setPreviewUrl(null);
-        return;
-      }
-      setPreviewUrl(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgStr)}`);
-    }, 60);
-    return () => clearTimeout(timer);
+      setPreviewUrl(
+        svgStr ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgStr)}` : null,
+      );
+    };
+
+    syncPreview();
+
+    const node = svgRef.current;
+    if (!node || typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => syncPreview());
+    observer.observe(node, { childList: true, subtree: true, attributes: true });
+    return () => observer.disconnect();
   }, [
     activeTab,
     headline,
@@ -101,6 +108,7 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
     methodologyNote,
     provenanceLine,
     cardAspect,
+    svgVersion,
     lorenz,
     sectors,
     cohorts,
@@ -216,8 +224,9 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
           </label>
           <textarea
             id="story-thesis"
-            rows={2}
+            rows={4}
             className="textarea-well"
+            style={{ minHeight: '84px', lineHeight: 1.45 }}
             value={thesis}
             onChange={(e) => onThesisChange(e.target.value)}
           />
@@ -244,7 +253,7 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
         </div>
 
         {/* Live Single-Renderer Composition Preview */}
-        {previewUrl && (
+        {previewUrl ? (
           <div className="story-preview-frame" style={{ marginBottom: '10px' }}>
             <div className="story-preview-label">
               <Eye size={12} />
@@ -256,12 +265,17 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
               className={`story-preview-img ${cardAspect === '1:1' ? 'square' : ''}`}
             />
           </div>
+        ) : (
+          <div className="story-preview-frame" style={{ marginBottom: '10px', color: 'var(--ink-muted)', fontSize: '11.5px' }}>
+            Waiting for active figure SVG before export proof is ready…
+          </div>
         )}
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '8px' }}>
           <button
             type="button"
             className="btn btn-primary"
+            disabled={!previewUrl}
             onClick={handleExportPng}
           >
             <Download size={14} />
@@ -270,6 +284,7 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
           <button
             type="button"
             className="btn"
+            disabled={!previewUrl}
             onClick={handleExportSvg}
           >
             <FileCode size={14} />

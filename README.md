@@ -10,11 +10,11 @@ LongTail Atlas equips crypto researchers, macro analysts, and media creators wit
 
 Most Solana dashboards focus on price tickers or swap execution. LongTail Atlas focuses strictly on **market structure economics and publication-grade data journalism**:
 
-1. **Ecosystem Lorenz Curve & Gini Coefficient (`src/engine/lorenzGini.ts`)**: Quantifies how unequal Solana 24-hour liquidity and market capitalization really are via exact discrete Gini, Palma Ratio (Top 10% / Bottom 40%), Nakamoto-50 liquidity count, and HHI concentration—including an explicit **Excluding USDT/USDC** methodological toggle so global multi-chain stablecoins do not distort Solana-native concentration.
-2. **Cross-Sector Capital Dispersion & Efficiency Quadrant (`src/engine/sectorDispersion.ts`)**: Contrasts **DeFi Infrastructure**, **Solana Memes**, **AI Agents**, and **Tokenized Stocks (`xStocks`)** on a log–log FDV vs. 24h Volume plane with iso-turnover efficiency diagonals (`1%`, `10%`, `100%`), Spearman rank correlation, and dynamic quadrant classification.
-3. **Solana DEX Pool Survival & Microstructure Cohorts (`src/engine/poolSurvival.ts`)**: Stratifies live Solana DEX pools across age cohorts (`<7d`, `7–30d`, `30–180d`, `180+d`) using logarithmic volume/reserve depth boxplots, buy/sell asymmetry, and unique-traders-per-transaction ratios.
-4. **On-Chain SPL Mint Audit (`src/engine/onchainConcentration.ts`)**: Pairs live Solana Mainnet RPC `getAccountInfo` mint/freeze authority & supply verification with CoinGecko / GeckoTerminal holder distribution brackets (`Top 10`, `11–20`, `21–40`, `Rest`) and lower-bound holder Gini.
-5. **Editorial Story Card Studio (`src/engine/storyExport.ts`)**: Custom figure headlines, thesis captions, X/Twitter `16:9` (`2400×1350`) or `1:1` (`2400×2400`) aspect ratios, one-click Retina PNG & vector SVG downloads, and copyable thread summaries—every export embeds **`Data by CoinGecko API`** and the exact UTC sync timestamp & Solana slot.
+1. **Ecosystem Lorenz Curve & Gini Coefficient (`src/engine/lorenzGini.ts`)**: Quantifies Solana 24-hour liquidity and market capitalization inequality via exact discrete Gini, Palma Ratio (Top 10% / Bottom 40%), Nakamoto-50 liquidity count, and HHI concentration—with an explicit **Excluding Fiat Stablecoins** toggle (`USDT`, `USDC`, `USD1`, `USDG`, `SOFID`, `USDGO`, `PYUSD`, `USDS`, `USDe`, `EURC`, `EURCV`, while transparently retaining appreciating yield tokens such as `sUSDe`) and synchronized methodology strips.
+2. **Cross-Sector Capital Dispersion & Efficiency Quadrant (`src/engine/sectorDispersion.ts`)**: Contrasts **DeFi Infrastructure**, **Solana Memes**, **AI Agents**, and **Tokenized Stocks (`xStocks`)** on a log–log FDV vs. 24h Volume plane with iso-turnover efficiency diagonals (`1%`, `10%`, `100%`), diagonal global median turnover benchmark, Spearman rank correlation, corner quadrant classifications, and explicit partial-sector coverage disclosures.
+3. **Solana DEX Pool Age-Cohort Turnover (`src/engine/poolSurvival.ts`)**: Stratifies active Solana DEX pools across age cohorts (`<7d`, `7–30d`, `30–180d`, `180+d`) using logarithmic volume/reserve depth boxplots, explicit overflow bounds (`▲ >150x / ▼ <0.04x`), buy/sell asymmetry, and unique-traders-per-transaction ratios.
+4. **On-Chain SPL Mint & Wallet Long-Tail Audit (`src/engine/onchainConcentration.ts`, `src/data/solanaClient.ts`)**: Decoupled Solana Mainnet JSON-RPC `getAccountInfo` verification (supply, decimals, mint/freeze authority, SPL vs. Token-2022) paired with asynchronous CoinGecko/GeckoTerminal holder distribution brackets, plus live `getTokenAccountsByOwner` **Wallet Long-Tail Audit** exposure scoring.
+5. **Editorial Story Card Studio & Sortable CSV Ledgers (`src/engine/storyExport.ts`, `src/components/SortableLedger.tsx`)**: Wrapping figure headlines, unclipped thesis captions, live single-renderer `16:9` / `1:1` export proof preview, one-click Retina PNG & vector SVG downloads, typed clickable-header ledger sorting with RFC-4180 CSV export, and copyable thread summaries—every export embeds **`Data by CoinGecko API`**, sample/coverage disclosures, UTC sync timestamp, and Solana slot.
 
 | Sector Quadrant (incl. Tokenized xStocks) | Pool Survival & Depth Boxplots | On-Chain SPL Mint Audit |
 |---|---|---|
@@ -56,8 +56,10 @@ npm run dev            # launch local development server
 
 ### Verification & Automated Guards
 
-- `npm run test`: Verifies Gini/Lorenz convexity, discrete bounds, stablecoin exclusion, Spearman rank correlation, pool survival quantiles, Base58 validation, and SVG attribution escaping.
+- `npm run test`: Verifies Gini/Lorenz convexity, fiat-pegged stablecoin policy classification, Spearman rank correlation, pool cohort quantiles, Base58 validation, RFC-4180 CSV escaping, verified mint resolution, queue isolation, and SVG attribution escaping.
 - `npm run verify:truth`: Scans `src/` for placeholder strings, fabricated transaction constants, exposed keys, and mandatory provenance/attribution tags.
+- `docs/CROSS_MODEL_REVIEW.md`: Full multi-round cross-model audit (`V3 → V4 → V5`) between `gpt-6.2-astra` and Gemini 4 Neon (`96/100` & `95/100` final scores).
+- `docs/MEDIA_STUDIO_SPEC.md` & `scripts/remux_flow_bgm.sh`: Copy-paste prompts for Google Flow Music & Google AI Studio plus one-click BGM remuxing.
 
 ---
 

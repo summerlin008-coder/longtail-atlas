@@ -200,7 +200,7 @@ export function SortableLedger<T>({
                 );
               })
             ) : (
-              <tr>
+              <tr className="empty-row" data-empty="true">
                 <td
                   colSpan={columns.length}
                   style={{ textAlign: 'center', color: 'var(--ink-muted)', padding: '22px 12px' }}

@@ -28,6 +28,7 @@ interface OnChainAuditPanelProps {
   pools: EnrichedPool[];
   ecosystemAssets: MarketAsset[];
   svgRef: React.RefObject<SVGSVGElement | null>;
+  onSvgStateChange?: (ready: boolean) => void;
   onOpenSettings: () => void;
 }
 
@@ -38,6 +39,7 @@ export const OnChainAuditPanel: React.FC<OnChainAuditPanelProps> = ({
   pools,
   ecosystemAssets,
   svgRef,
+  onSvgStateChange,
   onOpenSettings,
 }) => {
   const [auditMode, setAuditMode] = useState<'mint' | 'wallet'>('mint');
@@ -72,7 +74,9 @@ export const OnChainAuditPanel: React.FC<OnChainAuditPanelProps> = ({
     setHolderLoading(true);
     setMintError(null);
     setHolderError(null);
+    setOnChainMint(null);
     setHolderInfo(null);
+    onSvgStateChange?.(false);
 
     try {
       const rpcRes = await fetchSplMintOnChain(clean, solanaRpcUrl);
@@ -88,6 +92,7 @@ export const OnChainAuditPanel: React.FC<OnChainAuditPanelProps> = ({
       if (mintSeqRef.current !== seq) return;
       setMintError(e instanceof Error ? e.message : 'Failed to inspect SPL mint on Solana Mainnet.');
       setOnChainMint(null);
+      onSvgStateChange?.(false);
     } finally {
       if (mintSeqRef.current === seq) {
         setMintLoadingRpc(false);
@@ -107,6 +112,8 @@ export const OnChainAuditPanel: React.FC<OnChainAuditPanelProps> = ({
     setWalletInput(clean);
     setWalletLoading(true);
     setWalletError(null);
+    setWalletAudit(null);
+    onSvgStateChange?.(false);
 
     try {
       const live = await fetchWalletSplHoldings(clean, solanaRpcUrl);
@@ -124,12 +131,19 @@ export const OnChainAuditPanel: React.FC<OnChainAuditPanelProps> = ({
       if (walletSeqRef.current !== seq) return;
       setWalletAudit(null);
       setWalletError(e instanceof Error ? e.message : 'Failed to query wallet token accounts.');
+      onSvgStateChange?.(false);
     } finally {
       if (walletSeqRef.current === seq) {
         setWalletLoading(false);
       }
     }
   };
+
+  useEffect(() => {
+    const ready =
+      auditMode === 'mint' ? Boolean(onChainMint) : Boolean(walletAudit);
+    onSvgStateChange?.(ready);
+  }, [auditMode, onChainMint, holderInfo, walletAudit, onSvgStateChange]);
 
   useEffect(() => {
     if (requestedMint && isValidSolanaAddress(requestedMint)) {

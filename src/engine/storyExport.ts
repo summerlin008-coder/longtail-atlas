@@ -63,7 +63,7 @@ export function buildEditorialThread(params: {
 
   if (activeTab === 'lorenz') {
     lines.push(
-      `• Gini coefficient: ${lorenz.gini.toFixed(3)} (${excludeStablecoins ? 'excluding global USDT/USDC' : 'including global stablecoins'})`,
+      `• Gini coefficient: ${lorenz.gini.toFixed(3)} (${excludeStablecoins ? 'excluding fiat-pegged stablecoins' : 'including fiat-pegged stablecoins'})`,
       `• Top 10% share vs Bottom 50%: ${formatPct(lorenz.top10Share)} vs ${formatPct(lorenz.bottom50Share)}`,
       `• Nakamoto-50 liquidity count: ${lorenz.nakamoto50Count} of ${lorenz.assetCount} assets control 50% of volume`,
       `• HHI concentration: ${Math.round(lorenz.hhi).toLocaleString('en-US')} / 10,000`,
@@ -152,7 +152,7 @@ export function buildPublicationSvgWrapper(params: {
   </g>
 
   <line x1="${padX}" y1="${outH - footerH}" x2="${outW - padX}" y2="${outH - footerH}" stroke="#D8E0E8" stroke-width="1"/>
-  ${params.methodologyNote ? `<text x="${padX}" y="${outH - 42}" font-family="Inter, system-ui, sans-serif" font-size="11.5" fill="#526072">${esc(params.methodologyNote.slice(0, 128))}</text>` : ''}
+  ${params.methodologyNote ? `<text x="${padX}" y="${outH - 42}" font-family="Inter, system-ui, sans-serif" font-size="11" fill="#526072">${esc(params.methodologyNote.slice(0, 168))}</text>` : ''}
   <text x="${padX}" y="${outH - 20}" font-family="JetBrains Mono, monospace" font-size="12.5" fill="#526072">${esc(params.provenanceLine)}</text>
   <text x="${outW - padX}" y="${outH - 20}" text-anchor="end" font-family="Inter, system-ui, sans-serif" font-size="13.5" font-weight="600" fill="#0E7C66">LongTail Atlas · Data by CoinGecko API</text>
 </svg>`;

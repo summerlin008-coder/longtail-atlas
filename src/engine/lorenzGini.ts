@@ -1,6 +1,11 @@
 import type { LorenzAnalysis, LorenzPoint, MarketAsset } from './types';
 
-const GLOBAL_STABLECOIN_IDS = new Set([
+/**
+ * Fiat-pegged payment stablecoins excluded when "Excluding Fiat-Pegged Stablecoins" is active.
+ * Intentionally excludes yield-bearing appreciating vault shares such as `ethena-staked-usde` (sUSDe)
+ * whose share price accrues above $1 rather than tracking a 1:1 fiat peg.
+ */
+export const FIAT_PEGGED_STABLECOIN_IDS = new Set([
   'tether',
   'usd-coin',
   'dai',
@@ -12,9 +17,15 @@ const GLOBAL_STABLECOIN_IDS = new Set([
   'usdd',
   'frax',
   'ondo-us-dollar-yield',
+  'usd1-wlfi',
+  'global-dollar',
+  'sofiusd',
+  'usdgo',
+  'euro-coin',
+  'societe-generale-forge-eurcv',
 ]);
 
-const GLOBAL_STABLECOIN_SYMBOLS = new Set([
+export const FIAT_PEGGED_STABLECOIN_SYMBOLS = new Set([
   'usdt',
   'usdc',
   'dai',
@@ -24,20 +35,47 @@ const GLOBAL_STABLECOIN_SYMBOLS = new Set([
   'tusd',
   'usds',
   'usdd',
+  'usd1',
+  'usdg',
+  'sofid',
+  'usdgo',
+  'eurc',
+  'eurcv',
 ]);
 
-export function isGlobalStablecoinAsset(asset: Pick<MarketAsset, 'id' | 'symbol' | 'isGlobalStablecoin'>): boolean {
-  if (asset.isGlobalStablecoin) return true;
-  const id = asset.id.toLowerCase();
-  const sym = asset.symbol.toLowerCase();
-  return GLOBAL_STABLECOIN_IDS.has(id) || GLOBAL_STABLECOIN_SYMBOLS.has(sym);
+export const STABLECOIN_POLICY_NOTES: Record<string, { includedWhenExcluded: boolean; rationale: string }> = {
+  'usd1-wlfi': { includedWhenExcluded: false, rationale: '1:1 USD fiat-pegged stablecoin (USD1)' },
+  'global-dollar': { includedWhenExcluded: false, rationale: '1:1 USD fiat-pegged stablecoin (USDG)' },
+  sofiusd: { includedWhenExcluded: false, rationale: '1:1 USD fiat-pegged stablecoin (SOFID)' },
+  usdgo: { includedWhenExcluded: false, rationale: '1:1 USD fiat-pegged stablecoin (USDGO)' },
+  'euro-coin': { includedWhenExcluded: false, rationale: '1:1 EUR fiat-pegged stablecoin (EURC)' },
+  'societe-generale-forge-eurcv': { includedWhenExcluded: false, rationale: '1:1 EUR fiat-pegged stablecoin (EURCV)' },
+  'ethena-staked-usde': {
+    includedWhenExcluded: true,
+    rationale: 'Yield-bearing staked synthetic-dollar vault token (sUSDe) whose NAV appreciates above $1; retained as DeFi yield asset',
+  },
+};
+
+export function isGlobalStablecoinAsset(
+  asset: Pick<MarketAsset, 'id' | 'symbol' | 'isGlobalStablecoin'>,
+): boolean {
+  if (typeof asset.isGlobalStablecoin === 'boolean') return asset.isGlobalStablecoin;
+  const id = asset.id.trim().toLowerCase();
+  if (id) {
+    if (id === 'ethena-staked-usde') return false;
+    if (FIAT_PEGGED_STABLECOIN_IDS.has(id)) return true;
+    // When a real CoinGecko ID is present and known non-fiat-pegged, rely on explicit ID policy
+    if (!id.startsWith('sim-')) return false;
+  }
+  const sym = asset.symbol.trim().toLowerCase();
+  return FIAT_PEGGED_STABLECOIN_SYMBOLS.has(sym);
 }
 
 export function filterAssetsForMethodology(
   assets: MarketAsset[],
-  excludeGlobalStablecoins: boolean,
+  excludeFiatStablecoins: boolean,
 ): MarketAsset[] {
-  if (!excludeGlobalStablecoins) return assets;
+  if (!excludeFiatStablecoins) return assets;
   return assets.filter((a) => !isGlobalStablecoinAsset(a));
 }
 
@@ -123,7 +161,6 @@ export function computeLorenzAnalysis(
     };
   });
 
-  // Ensure terminal endpoint locks cleanly to 1.0
   if (points.length > 0) {
     points[points.length - 1].popShare = 1;
     points[points.length - 1].metricShare = 1;
@@ -137,7 +174,6 @@ export function computeLorenzAnalysis(
   const top10Share = Math.max(0, 1 - evaluateLorenzAt(points, 0.9));
   const palmaRatio = bottom40Share > 1e-9 ? top10Share / bottom40Share : null;
 
-  // Nakamoto coefficient: smallest count of largest assets reaching >= 50% of totalValue
   let descCum = 0;
   let nakamoto50Count = 0;
   for (let idx = n - 1; idx >= 0; idx--) {

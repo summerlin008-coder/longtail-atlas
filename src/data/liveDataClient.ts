@@ -1,6 +1,7 @@
 import type {
   DataProvenance,
   MarketAsset,
+  SectorKey,
   SolanaPoolRecord,
 } from '../engine/types';
 import {
@@ -16,6 +17,12 @@ import {
 } from './transformers';
 
 export type SourceState = 'idle' | 'loading' | 'live' | 'cached' | 'snapshot' | 'simulation' | 'error';
+
+export interface SectorFailureInfo {
+  sector: SectorKey;
+  label: string;
+  reason: string;
+}
 
 export interface AtlasDataset {
   provenance: DataProvenance;
@@ -33,6 +40,10 @@ export interface AtlasDataset {
     sectors?: string;
     pools?: string;
   };
+  sectorCoverage?: {
+    loaded: SectorKey[];
+    failed: SectorFailureInfo[];
+  };
   errorMessage?: string;
   partialErrors?: string[];
   snapshotSlot?: number | null;
@@ -45,7 +56,7 @@ export interface ApiSettings {
   solanaRpcUrl: string;
 }
 
-const CACHE_KEY = 'longtail_atlas_live_cache_v2';
+const CACHE_KEY = 'longtail_atlas_live_cache_v3';
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
 interface CachedPayload {
@@ -80,6 +91,18 @@ function buildCgHeaders(settings: ApiSettings): { base: string; headers: Record<
   };
 }
 
+function computeSectorCoverage(
+  sectors: CachedPayload['sectors'],
+  failed: SectorFailureInfo[] = [],
+): AtlasDataset['sectorCoverage'] {
+  const loaded: SectorKey[] = [];
+  if (sectors.defi.length > 0) loaded.push('defi');
+  if (sectors.meme.length > 0) loaded.push('meme');
+  if (sectors.ai.length > 0) loaded.push('ai');
+  if (sectors.tokenized_stocks.length > 0) loaded.push('tokenized_stocks');
+  return { loaded, failed };
+}
+
 function materializePayload(
   payload: CachedPayload,
   provenance: DataProvenance,
@@ -87,6 +110,7 @@ function materializePayload(
     partialErrors?: string[];
     sourceStatus?: AtlasDataset['sourceStatus'];
     sourceErrors?: AtlasDataset['sourceErrors'];
+    failedSectors?: SectorFailureInfo[];
   },
 ): AtlasDataset {
   const nowMs = Date.parse(payload.fetchedAtIso) || Date.now();
@@ -114,6 +138,7 @@ function materializePayload(
       pools: pools.length > 0 ? 'live' : 'idle',
     },
     sourceErrors: opts?.sourceErrors,
+    sectorCoverage: computeSectorCoverage(payload.sectors, opts?.failedSectors),
     partialErrors:
       opts?.partialErrors && opts.partialErrors.length > 0
         ? opts.partialErrors
@@ -206,16 +231,16 @@ async function fetchJsonStrict<T>(
       res = await fetch(url, { headers });
     } catch {
       throw new FeedFetchError(
-        `${sourceLabel} feed unavailable from browser origin (rate-limited or CORS-restricted on public endpoint).`,
+        `${sourceLabel} unreachable from browser origin (network/CORS block or upstream throttle; HTTP status unavailable).`,
         { isOpaqueNetworkOrCors: true },
       );
     }
     if (!res.ok) {
       const retryHeader = res.headers.get('Retry-After');
       const retrySecs = retryHeader ? Number(retryHeader) : undefined;
-      let detail = `${sourceLabel} HTTP ${res.status}`;
+      let detail = `${sourceLabel} returned HTTP ${res.status}`;
       if (res.status === 429) {
-        detail = `${sourceLabel} rate limit (HTTP 429)${retrySecs ? `, retry in ${retrySecs}s` : ' on public tier'}.`;
+        detail = `${sourceLabel} confirmed rate limit (HTTP 429)${retrySecs ? `; retry after ${retrySecs}s` : ' on public tier'}.`;
       } else {
         try {
           const errJson = await res.json();
@@ -252,6 +277,7 @@ export async function syncLiveMarketData(
     const cgGapMs = hasKey ? 350 : 2100;
     const gtGapMs = hasKey ? 350 : 2100;
     const partialErrors: string[] = [];
+    const failedSectors: SectorFailureInfo[] = [];
 
     const cachedRaw = (() => {
       try {
@@ -302,8 +328,6 @@ export async function syncLiveMarketData(
         gtHeaders['x-cg-pro-api-key'] = settings.coingeckoApiKey.trim();
       }
 
-      // Run CoinGecko ecosystem and GeckoTerminal pools on isolated queues in parallel,
-      // committing each immediately as soon as it lands so Lorenz never stalls behind pool calls.
       const ecoTask = (async () => {
         try {
           const eco = await fetchJsonStrict<CoinGeckoMarketRow[]>(
@@ -311,7 +335,7 @@ export async function syncLiveMarketData(
             `${base}/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=80&page=1&price_change_percentage=24h`,
             headers,
             cgGapMs,
-            'CoinGecko Markets',
+            'CoinGecko Solana Ecosystem',
           );
           payload.ecosystem = eco;
           freshEcosystemCount = eco.length;
@@ -322,6 +346,7 @@ export async function syncLiveMarketData(
               partialErrors: [...partialErrors],
               sourceStatus: { ...sourceStatus },
               sourceErrors: { ...sourceErrors },
+              failedSectors: [...failedSectors],
             }),
           );
         } catch (e) {
@@ -354,6 +379,7 @@ export async function syncLiveMarketData(
                 partialErrors: [...partialErrors],
                 sourceStatus: { ...sourceStatus },
                 sourceErrors: { ...sourceErrors },
+                failedSectors: [...failedSectors],
               }),
             );
           } catch (e) {
@@ -363,7 +389,6 @@ export async function syncLiveMarketData(
             if (freshPools.length === 0) {
               sourceStatus.pools = payload.pools.length > 0 ? 'cached' : 'error';
             }
-            // Stop bursting remaining GeckoTerminal endpoints in the same pass on CORS/429 block
             if (
               e instanceof FeedFetchError &&
               (e.isOpaqueNetworkOrCors || e.statusCode === 429)
@@ -379,11 +404,11 @@ export async function syncLiveMarketData(
 
     if (includeAllSectors) {
       sourceStatus.sectors = 'loading';
-      const sectorSpecs: Array<[keyof CachedPayload['sectors'], string, string]> = [
+      const sectorSpecs: Array<[SectorKey, string, string]> = [
         ['tokenized_stocks', 'xstocks-ecosystem', 'Tokenized xStocks'],
         ['meme', 'solana-meme-coins', 'Solana Memes'],
         ['ai', 'ai-agents', 'AI Agents'],
-        ['defi', 'decentralized-finance-defi', 'DeFi Infrastructure'],
+        ['defi', 'decentralized-finance-defi', 'Solana & DeFi Infrastructure'],
       ];
       for (let i = 0; i < sectorSpecs.length; i++) {
         const [key, slug, label] = sectorSpecs[i];
@@ -404,25 +429,43 @@ export async function syncLiveMarketData(
               partialErrors: [...partialErrors],
               sourceStatus: { ...sourceStatus },
               sourceErrors: { ...sourceErrors },
+              failedSectors: [...failedSectors],
             }),
           );
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);
-          sourceErrors.sectors = msg;
+          failedSectors.push({ sector: key, label, reason: msg });
           partialErrors.push(msg);
-          if (e instanceof FeedFetchError && e.statusCode === 429) {
+          if (e instanceof FeedFetchError && (e.statusCode === 429 || e.isOpaqueNetworkOrCors)) {
+            // Record any remaining unattempted sectors transparently so reader sees exact coverage
+            for (let j = i + 1; j < sectorSpecs.length; j++) {
+              const [remKey, , remLabel] = sectorSpecs[j];
+              if (payload.sectors[remKey].length === 0) {
+                failedSectors.push({
+                  sector: remKey,
+                  label: remLabel,
+                  reason: 'Skipped after upstream CoinGecko throttle/CORS interruption.',
+                });
+              }
+            }
             break;
           }
         }
       }
-      if (freshSectorCount === 0 && sourceErrors.sectors) {
-        const anyCachedSectors =
-          payload.sectors.defi.length +
-            payload.sectors.meme.length +
-            payload.sectors.ai.length +
-            payload.sectors.tokenized_stocks.length >
-          0;
-        sourceStatus.sectors = anyCachedSectors ? 'cached' : 'error';
+
+      if (failedSectors.length > 0) {
+        sourceErrors.sectors = failedSectors
+          .map((f) => `${f.label}: ${f.reason}`)
+          .join(' | ');
+        if (freshSectorCount === 0) {
+          const anyCachedSectors =
+            payload.sectors.defi.length +
+              payload.sectors.meme.length +
+              payload.sectors.ai.length +
+              payload.sectors.tokenized_stocks.length >
+            0;
+          sourceStatus.sectors = anyCachedSectors ? 'cached' : 'error';
+        }
       }
     }
 
@@ -439,6 +482,7 @@ export async function syncLiveMarketData(
         pools: [],
         sourceStatus,
         sourceErrors,
+        sectorCoverage: computeSectorCoverage(payload.sectors, failedSectors),
         errorMessage:
           partialErrors[0] ||
           'CoinGecko public API rate limit reached. Wait 30–60s and retry, or explicitly load the verified snapshot.',
@@ -458,6 +502,7 @@ export async function syncLiveMarketData(
       partialErrors,
       sourceStatus,
       sourceErrors,
+      failedSectors,
     });
   })();
 

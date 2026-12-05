@@ -32,9 +32,9 @@ export const DispersionChart: React.FC<DispersionChartProps> = ({
   );
 
   const W = 760;
-  const H = 448;
-  // Dedicated header band for external legend (zero scatter collision)
-  const pad = { top: 58, right: 32, bottom: 50, left: 66 };
+  const H = 468;
+  // Generous header legend band (top = 74) holds sector rows + benchmark key cleanly above plot
+  const pad = { top: 74, right: 34, bottom: 50, left: 66 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
@@ -69,15 +69,15 @@ export const DispersionChart: React.FC<DispersionChartProps> = ({
     formatUsdCompact(Math.pow(10, exp)).replace('.00', '').replace('.0', '');
 
   // Diagonal iso-turnover guides: log10(Vol) = log10(FDV) + log10(turnover)
+  // Place labels cleanly along the middle/right interior segment away from top/bottom corner badges
   const isoLines = [
-    { ratio: 1.0, label: '100% daily turnover' },
-    { ratio: 0.1, label: '10% turnover' },
-    { ratio: 0.01, label: '1% turnover' },
+    { ratio: 1.0, label: '100% turnover', tLabel: 0.72 },
+    { ratio: 0.1, label: '10% turnover', tLabel: 0.76 },
+    { ratio: 0.01, label: '1% turnover', tLabel: 0.80 },
   ];
 
   const medX = globalMedianFdv > 0 ? xPx(Math.log10(globalMedianFdv)) : null;
 
-  // Compute diagonal global median turnover segment on log-log plane
   const medianTurnSegment = useMemo(() => {
     if (globalMedianTurnover <= 0) return null;
     const offset = Math.log10(globalMedianTurnover);
@@ -87,12 +87,82 @@ export const DispersionChart: React.FC<DispersionChartProps> = ({
     return { x1, y1: x1 + offset, x2, y2: x2 + offset };
   }, [globalMedianTurnover, minX, maxX, minY, maxY]);
 
-  // Callout labels for top 3 highest-volume visible points (spaced vertically if close)
+  // Compute iso-line label boxes first so ticker callouts never collide with them or quadrant badges
+  const isoLabelBoxes = useMemo(() => {
+    return isoLines
+      .map((iso) => {
+        const offset = Math.log10(iso.ratio);
+        const x1 = Math.max(minX, minY - offset);
+        const x2 = Math.min(maxX, maxY - offset);
+        if (x2 <= x1) return null;
+        const y1 = x1 + offset;
+        const y2 = x2 + offset;
+        const lx = xPx(x1 + (x2 - x1) * iso.tLabel);
+        const ly = yPx(y1 + (y2 - y1) * iso.tLabel);
+        return {
+          ...iso,
+          x1,
+          y1,
+          x2,
+          y2,
+          lx,
+          ly,
+          box: { left: lx - 40, right: lx + 40, top: ly - 10, bottom: ly + 6 },
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [minX, maxX, minY, maxY]);
+
+  // Top 3 volume leaders with true 2D bounding-box collision avoidance
   const topCallouts = useMemo(() => {
-    return [...filtered]
+    const leaders = [...filtered]
       .sort((a, b) => b.asset.volume24hUsd - a.asset.volume24hUsd)
       .slice(0, 3);
-  }, [filtered]);
+
+    const occupied: Array<{ left: number; right: number; top: number; bottom: number }> = [
+      // 4 quadrant corner badges
+      { left: pad.left + 6, right: pad.left + 130, top: pad.top + 6, bottom: pad.top + 28 },
+      { left: W - pad.right - 170, right: W - pad.right - 4, top: pad.top + 6, bottom: pad.top + 28 },
+      { left: pad.left + 6, right: pad.left + 126, top: H - pad.bottom - 26, bottom: H - pad.bottom - 4 },
+      { left: W - pad.right - 138, right: W - pad.right - 4, top: H - pad.bottom - 26, bottom: H - pad.bottom - 4 },
+      ...isoLabelBoxes.map((il) => il.box),
+    ];
+
+    const intersects = (
+      a: { left: number; right: number; top: number; bottom: number },
+      b: { left: number; right: number; top: number; bottom: number },
+    ) => Math.min(a.right, b.right) > Math.max(a.left, b.left) - 2 && Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) - 2;
+
+    const placed: Array<{ pt: DispersionPoint; x: number; y: number; anchor: 'start' | 'end' }> = [];
+    for (const pt of leaders) {
+      const cx = xPx(pt.log10Fdv);
+      const cy = yPx(pt.log10Volume);
+      const labelW = pt.asset.symbol.length * 6.5 + 8;
+      const candidates: Array<{ x: number; y: number; anchor: 'start' | 'end' }> = [
+        { x: Math.min(W - pad.right - labelW, cx + 8), y: cy - 8, anchor: 'start' },
+        { x: Math.min(W - pad.right - labelW, cx + 8), y: cy + 14, anchor: 'start' },
+        { x: Math.max(pad.left + labelW, cx - 8), y: cy - 8, anchor: 'end' },
+        { x: Math.max(pad.left + labelW, cx - 8), y: cy + 14, anchor: 'end' },
+        { x: Math.min(W - pad.right - labelW, cx + 8), y: cy - 22, anchor: 'start' },
+        { x: Math.min(W - pad.right - labelW, cx + 8), y: cy + 28, anchor: 'start' },
+      ];
+
+      for (const cand of candidates) {
+        if (cand.y < pad.top + 14 || cand.y > H - pad.bottom - 8) continue;
+        const box =
+          cand.anchor === 'start'
+            ? { left: cand.x, right: cand.x + labelW, top: cand.y - 10, bottom: cand.y + 3 }
+            : { left: cand.x - labelW, right: cand.x, top: cand.y - 10, bottom: cand.y + 3 };
+        if (box.left < pad.left + 4 || box.right > W - pad.right - 4) continue;
+        if (!occupied.some((occ) => intersects(box, occ))) {
+          occupied.push(box);
+          placed.push({ pt, ...cand });
+          break;
+        }
+      }
+    }
+    return placed;
+  }, [filtered, isoLabelBoxes, minX, maxX, minY, maxY]);
 
   const activeLegendSummaries = summaries.filter((s) => activeSectors[s.sector] && s.count > 0);
 
@@ -107,8 +177,8 @@ export const DispersionChart: React.FC<DispersionChartProps> = ({
       >
         <rect width={W} height={H} fill="#FFFFFF" />
 
-        {/* Dedicated External Legend Band above plot (2x2 clean grid, zero scatter overlap) */}
-        <g transform={`translate(${pad.left}, 12)`}>
+        {/* Dedicated Header Legend & Benchmark Band (completely outside plot box -> zero overlap) */}
+        <g transform={`translate(${pad.left}, 10)`}>
           {activeLegendSummaries.map((s, idx) => {
             const col = idx % 2;
             const row = Math.floor(idx / 2);
@@ -128,6 +198,17 @@ export const DispersionChart: React.FC<DispersionChartProps> = ({
               </g>
             );
           })}
+          {/* Row 3 in header band: crisp dashed benchmark legend (eliminates plot-corner text collisions) */}
+          <g transform="translate(0, 38)">
+            <line x1={0} y1={6} x2={18} y2={6} stroke="#64748B" strokeWidth={1.3} strokeDasharray="3 3" />
+            <text x={24} y={10} fontFamily="Inter, sans-serif" fontSize="10.5" fontWeight="600" fill="#526072">
+              {`Median FDV: ${globalMedianFdv > 0 ? formatUsdCompact(globalMedianFdv) : '—'}`}
+            </text>
+            <line x1={202} y1={6} x2={220} y2={6} stroke="#0E7C66" strokeWidth={1.6} strokeDasharray="5 3" />
+            <text x={226} y={10} fontFamily="Inter, sans-serif" fontSize="10.5" fontWeight="600" fill="#0E7C66">
+              {`Global median turnover: ${(globalMedianTurnover * 100).toFixed(1)}%`}
+            </text>
+          </g>
         </g>
 
         {/* Grid ticks */}
@@ -162,103 +243,90 @@ export const DispersionChart: React.FC<DispersionChartProps> = ({
           </g>
         ))}
 
-        {/* Iso-turnover efficiency diagonals */}
-        {isoLines.map((iso) => {
-          const offset = Math.log10(iso.ratio);
-          const x1 = Math.max(minX, minY - offset);
-          const x2 = Math.min(maxX, maxY - offset);
-          if (x2 <= x1) return null;
-          const y1 = x1 + offset;
-          const y2 = x2 + offset;
-          return (
-            <g key={iso.label}>
-              <line
-                x1={xPx(x1)}
-                y1={yPx(y1)}
-                x2={xPx(x2)}
-                y2={yPx(y2)}
-                stroke="#CBD5E1"
-                strokeWidth={1}
-                strokeDasharray="4 4"
-              />
-              <text
-                x={xPx(x2) - 6}
-                y={yPx(y2) + 13}
-                textAnchor="end"
-                fontFamily="Inter, sans-serif"
-                fontSize="10"
-                fill="#64748B"
-              >
-                {iso.label}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Diagonal Global Median Vol/FDV boundary (true constant-ratio threshold on log-log plane) */}
-        {medianTurnSegment && (
-          <g>
+        {/* Iso-turnover efficiency diagonals with collision-free interior midpoint labels */}
+        {isoLabelBoxes.map((iso) => (
+          <g key={iso.label}>
             <line
-              x1={xPx(medianTurnSegment.x1)}
-              y1={yPx(medianTurnSegment.y1)}
-              x2={xPx(medianTurnSegment.x2)}
-              y2={yPx(medianTurnSegment.y2)}
-              stroke="#0E7C66"
-              strokeOpacity={0.75}
-              strokeWidth={1.4}
-              strokeDasharray="6 3"
+              x1={xPx(iso.x1)}
+              y1={yPx(iso.y1)}
+              x2={xPx(iso.x2)}
+              y2={yPx(iso.y2)}
+              stroke="#CBD5E1"
+              strokeWidth={1}
+              strokeDasharray="4 4"
+            />
+            <rect
+              x={iso.lx - 38}
+              y={iso.ly - 9}
+              width={76}
+              height={14}
+              rx={2}
+              fill="#FFFFFF"
+              fillOpacity={0.88}
             />
             <text
-              x={xPx(medianTurnSegment.x1) + 8}
-              y={yPx(medianTurnSegment.y1) - 6}
+              x={iso.lx}
+              y={iso.ly + 2}
+              textAnchor="middle"
               fontFamily="Inter, sans-serif"
-              fontSize="10"
+              fontSize="9.5"
               fontWeight="600"
-              fill="#0E7C66"
+              fill="#64748B"
             >
-              {`Median turnover (${(globalMedianTurnover * 100).toFixed(1)}%)`}
+              {iso.label}
             </text>
           </g>
+        ))}
+
+        {/* Diagonal Global Median Vol/FDV boundary */}
+        {medianTurnSegment && (
+          <line
+            x1={xPx(medianTurnSegment.x1)}
+            y1={yPx(medianTurnSegment.y1)}
+            x2={xPx(medianTurnSegment.x2)}
+            y2={yPx(medianTurnSegment.y2)}
+            stroke="#0E7C66"
+            strokeOpacity={0.8}
+            strokeWidth={1.5}
+            strokeDasharray="6 3"
+          />
         )}
 
         {/* Global Median FDV vertical divider */}
         {medX !== null && medX > pad.left && medX < W - pad.right && (
-          <g>
-            <line
-              x1={medX}
-              y1={pad.top}
-              x2={medX}
-              y2={H - pad.bottom}
-              stroke="#64748B"
-              strokeWidth={1.1}
-              strokeDasharray="3 3"
-            />
-            <text
-              x={medX + 5}
-              y={pad.top + 13}
-              fontFamily="Inter, sans-serif"
-              fontSize="10"
-              fontWeight="600"
-              fill="#526072"
-            >
-              {`Med FDV ${formatUsdCompact(globalMedianFdv)}`}
-            </text>
-          </g>
+          <line
+            x1={medX}
+            y1={pad.top}
+            x2={medX}
+            y2={H - pad.bottom}
+            stroke="#64748B"
+            strokeWidth={1.1}
+            strokeDasharray="3 3"
+          />
         )}
 
-        {/* Subtle Corner Quadrant Classifications */}
-        <text x={pad.left + 8} y={pad.top + 14} fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700" fill="#94A3B8">
-          THIN-FLOAT CHURN
-        </text>
-        <text x={W - pad.right - 8} y={pad.top + 14} textAnchor="end" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700" fill="#94A3B8">
-          HIGH-VELOCITY WORKHORSE
-        </text>
-        <text x={pad.left + 8} y={H - pad.bottom - 8} fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700" fill="#94A3B8">
-          ILLIQUID LONG TAIL
-        </text>
-        <text x={W - pad.right - 8} y={H - pad.bottom - 8} textAnchor="end" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700" fill="#94A3B8">
-          HEAVY-FDV DORMANT
-        </text>
+        {/* Clean Corner Quadrant Badges (completely isolated from axis/diagonal labels) */}
+        <g pointerEvents="none">
+          <rect x={pad.left + 8} y={pad.top + 8} width={118} height={17} rx={3} fill="#F8FAFC" fillOpacity={0.92} />
+          <text x={pad.left + 14} y={pad.top + 20} fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700" fill="#64748B">
+            THIN-FLOAT CHURN
+          </text>
+
+          <rect x={W - pad.right - 166} y={pad.top + 8} width={158} height={17} rx={3} fill="#F8FAFC" fillOpacity={0.92} />
+          <text x={W - pad.right - 14} y={pad.top + 20} textAnchor="end" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700" fill="#64748B">
+            HIGH-VELOCITY WORKHORSE
+          </text>
+
+          <rect x={pad.left + 8} y={H - pad.bottom - 23} width={114} height={17} rx={3} fill="#F8FAFC" fillOpacity={0.92} />
+          <text x={pad.left + 14} y={H - pad.bottom - 11} fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700" fill="#64748B">
+            ILLIQUID LONG TAIL
+          </text>
+
+          <rect x={W - pad.right - 134} y={H - pad.bottom - 23} width={126} height={17} rx={3} fill="#F8FAFC" fillOpacity={0.92} />
+          <text x={W - pad.right - 14} y={H - pad.bottom - 11} textAnchor="end" fontFamily="Inter, sans-serif" fontSize="9.5" fontWeight="700" fill="#64748B">
+            HEAVY-FDV DORMANT
+          </text>
+        </g>
 
         {/* Frame Axes */}
         <line x1={pad.left} y1={pad.top} x2={pad.left} y2={H - pad.bottom} stroke="#94A3B8" strokeWidth={1} />
@@ -319,26 +387,22 @@ export const DispersionChart: React.FC<DispersionChartProps> = ({
           );
         })}
 
-        {/* Direct ticker labels on top 3 volume leaders */}
-        {topCallouts.map((pt, idx) => {
-          const cx = xPx(pt.log10Fdv);
-          const cy = yPx(pt.log10Volume);
-          const yShift = idx === 0 ? -9 : idx === 1 ? 14 : -9;
-          return (
-            <text
-              key={`callout-${pt.sector}-${pt.asset.id}`}
-              x={Math.min(W - pad.right - 36, cx + 7)}
-              y={Math.max(pad.top + 12, cy + yShift)}
-              fontFamily="JetBrains Mono, monospace"
-              fontSize="9.5"
-              fontWeight="600"
-              fill="#0F172A"
-              pointerEvents="none"
-            >
-              {pt.asset.symbol.toUpperCase()}
-            </text>
-          );
-        })}
+        {/* De-conflicted direct ticker labels on top 3 volume leaders */}
+        {topCallouts.map(({ pt, x, y, anchor }) => (
+          <text
+            key={`callout-${pt.sector}-${pt.asset.id}`}
+            x={x}
+            y={y}
+            textAnchor={anchor}
+            fontFamily="JetBrains Mono, monospace"
+            fontSize="9.5"
+            fontWeight="700"
+            fill="#0F172A"
+            pointerEvents="none"
+          >
+            {pt.asset.symbol.toUpperCase()}
+          </text>
+        ))}
 
         {/* Axis Titles */}
         <text
@@ -367,7 +431,7 @@ export const DispersionChart: React.FC<DispersionChartProps> = ({
       </svg>
 
       {hovered && (
-        <div className="chart-tooltip tabular" style={{ right: '20px', top: '56px' }}>
+        <div className="chart-tooltip tabular" style={{ right: '20px', top: '74px' }}>
           <div style={{ fontWeight: 700 }}>
             {hovered.asset.name} ({hovered.asset.symbol.toUpperCase()})
           </div>

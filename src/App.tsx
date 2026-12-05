@@ -94,7 +94,20 @@ export function App() {
 
   const [headlines, setHeadlines] = useState(DEFAULT_HEADLINES);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const [svgVersion, setSvgVersion] = useState(0);
   const dataEpochRef = useRef(0);
+  const [isCompactViewport, setIsCompactViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 768px)');
+    const sync = () => setIsCompactViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   const runLiveSync = async (includeAllSectors: boolean, customSettings = settings) => {
     const epoch = ++dataEpochRef.current;
@@ -234,22 +247,30 @@ export function App() {
 
   const currentStory = headlines[activeTab];
 
-  // Explicit Methodology Context Strip (Sample, Filter, Denominator)
+  // Explicit Methodology Context Strip (Sample, Filter, Denominator, Partial Coverage)
   const methodologyNote = useMemo(() => {
     if (activeTab === 'lorenz') {
       const denom = lorenzAnalysis.assetCount > 0 ? formatUsdCompact(lorenzAnalysis.totalValue) : 'pending';
-      const excl = excludeStablecoins ? 'Excluding global fiat stablecoins (USDT/USDC/USDS/PYUSD/USDe)' : 'Including global fiat stablecoins';
-      return `Sample: n=${lorenzAnalysis.assetCount} Solana ecosystem assets · ${excl} · Denominator (${lorenzMetric === 'volume' ? '24h Volume' : 'Market Cap'}): ${denom}`;
+      const excl = excludeStablecoins
+        ? 'Excl. fiat stablecoins (USDT/USDC/USD1/USDG/SOFID/PYUSD/USDS/USDe/EURC)'
+        : 'Incl. all fiat-pegged stablecoins';
+      return `Sample: Top 80 CoinGecko Solana markets (n=${lorenzAnalysis.assetCount}) · ${excl} · Denom (${lorenzMetric === 'volume' ? '24h Vol' : 'MCap'}): ${denom}`;
     }
     if (activeTab === 'dispersion') {
       const visibleCount = dispersion.allPoints.filter((p) => activeSectors[p.sector]).length;
-      return `Sample: n=${visibleCount} assets across active sectors · Log-log FDV vs 24h Volume · Median turnover ${(dispersion.globalMedianTurnover * 100).toFixed(1)}%`;
+      const loadedCount = dispersion.summaries.filter((s) => s.count > 0).length;
+      const failedList = dataset?.sectorCoverage?.failed ?? [];
+      const partialTag =
+        failedList.length > 0
+          ? ` · Partial coverage (${loadedCount}/4 sectors; unavailable: ${failedList.map((f) => f.label).join(', ')})`
+          : ` · Coverage: ${loadedCount}/4 sectors`;
+      return `Sample: n=${visibleCount} assets (top 35/sector) · Median turnover ${(dispersion.globalMedianTurnover * 100).toFixed(1)}%${partialTag}`;
     }
     if (activeTab === 'survival') {
-      return `Sample: n=${enrichedPools.length} active Solana DEX pools (cross-sectional age-cohort turnover, not longitudinal survival) · Organic threshold ≥35% unique traders/tx`;
+      return `Sample: n=${enrichedPools.length} active Solana DEX pools (cross-sectional age-cohort turnover, not longitudinal survival) · Organic ≥35% unique/tx`;
     }
     return `Live Solana Mainnet JSON-RPC (getAccountInfo / getTokenAccountsByOwner) paired with CoinGecko & GeckoTerminal holder brackets`;
-  }, [activeTab, lorenzAnalysis, excludeStablecoins, lorenzMetric, dispersion, activeSectors, enrichedPools.length]);
+  }, [activeTab, lorenzAnalysis, excludeStablecoins, lorenzMetric, dispersion, activeSectors, enrichedPools.length, dataset?.sectorCoverage]);
 
   // Filtered collections (full list — SortableLedger handles typed sorting, Show All, and CSV export)
   const filteredLedgerAssets = useMemo(() => {
@@ -563,39 +584,41 @@ export function App() {
         <section className="main-col">
           {/* View Switcher & Methodology Controls pinned cleanly at top */}
           <div className="controls-bar">
-            <nav className="tab-strip" aria-label="Analytical views">
-              <button
-                type="button"
-                className={`tab-btn ${activeTab === 'lorenz' ? 'active' : ''}`}
-                onClick={() => handleTabChange('lorenz')}
-              >
-                <span className="label-desktop">Lorenz &amp; Gini</span>
-                <span className="label-mobile">Lorenz</span>
-              </button>
-              <button
-                type="button"
-                className={`tab-btn ${activeTab === 'dispersion' ? 'active' : ''}`}
-                onClick={() => handleTabChange('dispersion')}
-              >
-                <span className="label-desktop">Sector Quadrant</span>
-                <span className="label-mobile">Sectors</span>
-              </button>
-              <button
-                type="button"
-                className={`tab-btn ${activeTab === 'survival' ? 'active' : ''}`}
-                onClick={() => handleTabChange('survival')}
-              >
-                <span className="label-desktop">Pool Cohorts</span>
-                <span className="label-mobile">Cohorts</span>
-              </button>
-              <button
-                type="button"
-                className={`tab-btn ${activeTab === 'onchain' ? 'active' : ''}`}
-                onClick={() => handleTabChange('onchain')}
-              >
-                <span className="label-desktop">On-Chain Audit</span>
-                <span className="label-mobile">On-Chain</span>
-              </button>
+            <nav
+              className="tab-strip"
+              role="tablist"
+              aria-label="Analytical views"
+              onKeyDown={(e) => {
+                const order: ViewTab[] = ['lorenz', 'dispersion', 'survival', 'onchain'];
+                const idx = order.indexOf(activeTab);
+                if (e.key === 'ArrowRight') {
+                  e.preventDefault();
+                  handleTabChange(order[(idx + 1) % order.length]);
+                } else if (e.key === 'ArrowLeft') {
+                  e.preventDefault();
+                  handleTabChange(order[(idx - 1 + order.length) % order.length]);
+                }
+              }}
+            >
+              {(
+                [
+                  { id: 'lorenz', desktop: 'Lorenz & Gini', mobile: 'Lorenz' },
+                  { id: 'dispersion', desktop: 'Sector Quadrant', mobile: 'Sectors' },
+                  { id: 'survival', desktop: 'Pool Cohorts', mobile: 'Cohorts' },
+                  { id: 'onchain', desktop: 'On-Chain Audit', mobile: 'On-Chain' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.id}
+                  className={`tab-btn ${activeTab === tab.id ? 'active' : ''}`}
+                  onClick={() => handleTabChange(tab.id)}
+                >
+                  {isCompactViewport ? tab.mobile : tab.desktop}
+                </button>
+              ))}
             </nav>
 
             <div className="filter-cluster">
@@ -606,7 +629,7 @@ export function App() {
                     className={`toggle-chip ${excludeStablecoins ? 'on' : ''}`}
                     onClick={() => setExcludeStablecoins((v) => !v)}
                   >
-                    {excludeStablecoins ? 'Excluding USDT/USDC' : 'Including Global Stables'}
+                    {excludeStablecoins ? 'Excluding Fiat Stablecoins' : 'Including Fiat Stablecoins'}
                   </button>
                   <div className="tab-strip">
                     <button
@@ -731,7 +754,18 @@ export function App() {
             {dataset?.provenance !== 'ERROR' && scopedFeedError && (
               <div className="notice-banner" role="status" style={{ marginBottom: '12px', padding: '9px 12px' }}>
                 <span>
-                  <strong>Feed Notice:</strong> {scopedFeedError}
+                  {activeTab === 'dispersion' && dataset?.sectorCoverage ? (
+                    <>
+                      <strong>
+                        Partial Sector Coverage ({dataset.sectorCoverage.loaded.length}/4 loaded):
+                      </strong>{' '}
+                      {scopedFeedError}
+                    </>
+                  ) : (
+                    <>
+                      <strong>Feed Notice:</strong> {scopedFeedError}
+                    </>
+                  )}
                 </span>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   <button
@@ -915,6 +949,7 @@ export function App() {
                 pools={enrichedPools}
                 ecosystemAssets={dataset?.ecosystem ?? []}
                 svgRef={svgRef}
+                onSvgStateChange={() => setSvgVersion((v) => v + 1)}
                 onOpenSettings={() => setSettingsOpen(true)}
               />
             )}
@@ -929,7 +964,7 @@ export function App() {
           {activeTab === 'lorenz' && (
             <SortableLedger
               title="Ranked Ecosystem Constituent Ledger"
-              sampleLabel={excludeStablecoins ? 'Excl. stablecoins' : 'Incl. stablecoins'}
+              sampleLabel={excludeStablecoins ? 'Excl. fiat stablecoins' : 'Incl. fiat stablecoins'}
               rows={filteredLedgerAssets}
               rowKey={(a) => a.id}
               columns={lorenzColumns}
@@ -1003,6 +1038,7 @@ export function App() {
           methodologyNote={methodologyNote}
           provenanceLine={provenanceLabel}
           svgRef={svgRef}
+          svgVersion={svgVersion}
           lorenz={lorenzAnalysis}
           sectors={dispersion.summaries}
           cohorts={survivalCohorts}
