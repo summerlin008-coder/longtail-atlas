@@ -18,19 +18,23 @@ export const SurvivalChart: React.FC<SurvivalChartProps> = ({
   const [hoveredPool, setHoveredPool] = useState<EnrichedPool | null>(null);
 
   const W = 760;
-  const H = 400;
-  const pad = { top: 28, right: 32, bottom: 52, left: 62 };
+  const H = 415;
+  // Top band (pad.top = 46) cleanly separates legend from plot grid
+  const pad = { top: 46, right: 32, bottom: 52, left: 64 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
-  // Dual structure: quantile box plots of Depth Turnover (capped visual axis p90/max) per Age Cohort + overlaid pool dots
-  const maxTurn = Math.max(
-    2,
-    ...cohorts.map((c) => Math.min(12, c.boxDepthTurnover.p90 * 1.25 || 1)),
-  );
-  const yPx = (turn: number) =>
-    pad.top + (1 - Math.min(maxTurn, Math.max(0, turn)) / maxTurn) * plotH;
+  // Logarithmic scale prevents high-churn pools (>12x) from clipping at ceiling
+  const LOG_MIN = Math.log10(0.04); // ~0.04x
+  const LOG_MAX = Math.log10(150);  // 150x
+  const mapTurnover = (val: number) => Math.log10(Math.min(150, Math.max(0.04, val)));
+  const yPx = (turn: number) => {
+    const lv = mapTurnover(turn);
+    const frac = (lv - LOG_MIN) / (LOG_MAX - LOG_MIN);
+    return pad.top + (1 - Math.max(0, Math.min(1, frac))) * plotH;
+  };
 
+  const logTicks = [0.05, 0.25, 1, 5, 25, 100];
   const colW = plotW / cohorts.length;
 
   return (
@@ -40,22 +44,34 @@ export const SurvivalChart: React.FC<SurvivalChartProps> = ({
         viewBox={`0 0 ${W} ${H}`}
         className="chart-svg"
         role="img"
-        aria-label="Solana DEX pool survival cohorts showing liquidity depth turnover quartiles"
+        aria-label="Solana DEX pool survival cohorts showing logarithmic liquidity depth turnover quartiles"
       >
         <rect width={W} height={H} fill="#FFFFFF" />
 
-        {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
-          const val = frac * maxTurn;
+        {/* Dedicated Header Legend Band (Zero dot collision) */}
+        <g transform={`translate(${pad.left}, 14)`}>
+          <circle cx={6} cy={6} r={4.5} fill="#1D4ED8" />
+          <text x={16} y={10} fontFamily="Inter, sans-serif" fontSize="11.5" fontWeight="600" fill="#0F172A">
+            High organic breadth (≥35% unique traders/tx)
+          </text>
+          <circle cx={316} cy={6} r={4.5} fill="#B45309" />
+          <text x={326} y={10} fontFamily="Inter, sans-serif" fontSize="11.5" fontWeight="600" fill="#0F172A">
+            Bot / concentrated churn (&lt;35% unique)
+          </text>
+        </g>
+
+        {logTicks.map((val) => {
           const y = yPx(val);
           return (
-            <g key={frac}>
+            <g key={val}>
               <line
                 x1={pad.left}
                 y1={y}
                 x2={W - pad.right}
                 y2={y}
-                stroke={frac === 0 ? '#94A3B8' : '#EEF2F6'}
+                stroke={val === 1 ? '#CBD5E1' : '#EEF2F6'}
                 strokeWidth={1}
+                strokeDasharray={val === 1 ? '4 3' : undefined}
               />
               <text
                 x={pad.left - 8}
@@ -65,23 +81,23 @@ export const SurvivalChart: React.FC<SurvivalChartProps> = ({
                 fontSize="11"
                 fill="#526072"
               >
-                {`${val.toFixed(1)}x`}
+                {val >= 1 ? `${val}x` : `${val}x`}
               </text>
             </g>
           );
         })}
 
         <line x1={pad.left} y1={pad.top} x2={pad.left} y2={H - pad.bottom} stroke="#94A3B8" strokeWidth={1} />
+        <line x1={pad.left} y1={H - pad.bottom} x2={W - pad.right} y2={H - pad.bottom} stroke="#94A3B8" strokeWidth={1} />
 
         {cohorts.map((c, idx) => {
           const cx = pad.left + colW * (idx + 0.5);
-          const boxW = Math.min(54, colW * 0.42);
+          const boxW = Math.min(58, colW * 0.44);
           const box = c.boxDepthTurnover;
           const cohortPools = pools.filter((p) => p.cohort === c.cohort);
 
           return (
             <g key={c.cohort}>
-              {/* Whiskers p10 to p90 */}
               {c.count > 0 && (
                 <>
                   <line
@@ -95,12 +111,11 @@ export const SurvivalChart: React.FC<SurvivalChartProps> = ({
                   <line x1={cx - 10} y1={yPx(box.p90)} x2={cx + 10} y2={yPx(box.p90)} stroke="#64748B" strokeWidth={1.4} />
                   <line x1={cx - 10} y1={yPx(box.p10)} x2={cx + 10} y2={yPx(box.p10)} stroke="#64748B" strokeWidth={1.4} />
 
-                  {/* IQR Box p25 to p75 */}
                   <rect
                     x={cx - boxW / 2}
                     y={yPx(box.p75)}
                     width={boxW}
-                    height={Math.max(2, yPx(box.p25) - yPx(box.p75))}
+                    height={Math.max(4, yPx(box.p25) - yPx(box.p75))}
                     fill="#0E7C66"
                     fillOpacity={0.14}
                     stroke="#0E7C66"
@@ -108,7 +123,6 @@ export const SurvivalChart: React.FC<SurvivalChartProps> = ({
                     rx={2}
                   />
 
-                  {/* Median Line */}
                   <line
                     x1={cx - boxW / 2}
                     y1={yPx(box.p50)}
@@ -120,9 +134,9 @@ export const SurvivalChart: React.FC<SurvivalChartProps> = ({
                 </>
               )}
 
-              {/* Jittered Pool Dots */}
               {cohortPools.map((pool, pIdx) => {
-                const offset = ((pIdx % 7) - 3) * 6;
+                // Deterministic micro-jitter across columns so points never stack identically
+                const offset = (((pIdx * 17) % 11) - 5) * 4.2;
                 const y = yPx(pool.depthTurnover);
                 const isHov = hoveredPool?.address === pool.address;
                 return (
@@ -130,9 +144,9 @@ export const SurvivalChart: React.FC<SurvivalChartProps> = ({
                     key={pool.address}
                     cx={cx + offset}
                     cy={y}
-                    r={isHov ? 5.5 : 3.5}
+                    r={isHov ? 6 : 3.8}
                     fill={pool.traderUniqueness >= 0.35 ? '#1D4ED8' : '#B45309'}
-                    fillOpacity={0.8}
+                    fillOpacity={0.82}
                     stroke="#FFFFFF"
                     strokeWidth={1}
                     style={{ cursor: 'pointer' }}
@@ -143,7 +157,6 @@ export const SurvivalChart: React.FC<SurvivalChartProps> = ({
                 );
               })}
 
-              {/* Cohort Axis Label */}
               <text
                 x={cx}
                 y={H - pad.bottom + 18}
@@ -169,18 +182,6 @@ export const SurvivalChart: React.FC<SurvivalChartProps> = ({
           );
         })}
 
-        {/* Legend Top-Right */}
-        <g transform={`translate(${W - pad.right - 270}, ${pad.top})`}>
-          <circle cx={6} cy={6} r={4} fill="#1D4ED8" />
-          <text x={15} y={10} fontFamily="Inter, sans-serif" fontSize="11" fill="#0F172A">
-            High organic breadth (≥35% unique traders)
-          </text>
-          <circle cx={6} cy={22} r={4} fill="#B45309" />
-          <text x={15} y={26} fontFamily="Inter, sans-serif" fontSize="11" fill="#0F172A">
-            Bot / concentrated churn (&lt;35% unique)
-          </text>
-        </g>
-
         <text
           x={16}
           y={pad.top + plotH / 2}
@@ -191,12 +192,12 @@ export const SurvivalChart: React.FC<SurvivalChartProps> = ({
           fontWeight="600"
           fill="#0F172A"
         >
-          24h Volume / Reserve Depth (Turnover Multiple)
+          24h Volume / Reserve Depth (Log Scale)
         </text>
       </svg>
 
       {hoveredPool && (
-        <div className="chart-tooltip tabular" style={{ left: '76px', top: '16px' }}>
+        <div className="chart-tooltip tabular" style={{ right: '18px', top: '46px' }}>
           <div style={{ fontWeight: 700 }}>{hoveredPool.name}</div>
           <div>DEX: {hoveredPool.dexName} · Age: {hoveredPool.ageDays.toFixed(1)}d</div>
           <div>Reserve: {formatUsdCompact(hoveredPool.reserveUsd)}</div>

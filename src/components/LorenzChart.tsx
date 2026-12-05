@@ -18,24 +18,31 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const W = 760;
-  const H = 410;
-  const pad = { top: 24, right: 32, bottom: 48, left: 58 };
+  const H = 420;
+  const pad = { top: 30, right: 44, bottom: 48, left: 60 };
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
 
   const xPx = (popShare: number) => pad.left + popShare * plotW;
   const yPx = (metricShare: number) => pad.top + (1 - metricShare) * plotH;
 
-  const { curvePath, areaPath, diagonalPath } = useMemo(() => {
+  const { curvePath, areaPath, diagonalPath, topOutliers } = useMemo(() => {
     const pts = analysis.points;
     if (pts.length === 0) {
-      return { curvePath: '', areaPath: '', diagonalPath: `M ${xPx(0)} ${yPx(0)} L ${xPx(1)} ${yPx(1)}` };
+      return {
+        curvePath: '',
+        areaPath: '',
+        diagonalPath: `M ${xPx(0)} ${yPx(0)} L ${xPx(1)} ${yPx(1)}`,
+        topOutliers: [] as LorenzPoint[],
+      };
     }
     const coords = [[xPx(0), yPx(0)], ...pts.map((p) => [xPx(p.popShare), yPx(p.metricShare)])];
     const cPath = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
     const aPath = `${cPath} L ${xPx(1).toFixed(1)} ${yPx(0).toFixed(1)} Z`;
     const dPath = `M ${xPx(0).toFixed(1)} ${yPx(0).toFixed(1)} L ${xPx(1).toFixed(1)} ${yPx(1).toFixed(1)}`;
-    return { curvePath: cPath, areaPath: aPath, diagonalPath: dPath };
+    // Top 3 largest drivers at the upper tail (ranked 1..3)
+    const leaders = pts.slice(-3).reverse();
+    return { curvePath: cPath, areaPath: aPath, diagonalPath: dPath, topOutliers: leaders };
   }, [analysis.points]);
 
   const activePoint: LorenzPoint | null =
@@ -44,6 +51,10 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
   const ticks = [0, 0.25, 0.5, 0.75, 1];
   const top10X = xPx(0.9);
   const top10Y = yPx(1 - analysis.top10Share);
+  const palmaStr =
+    analysis.palmaRatio !== null && Number.isFinite(analysis.palmaRatio)
+      ? `${analysis.palmaRatio.toFixed(1)}x`
+      : '—';
 
   return (
     <div className="chart-frame">
@@ -56,7 +67,6 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
       >
         <rect width={W} height={H} fill="#FFFFFF" />
 
-        {/* Horizontal & vertical hairline grid */}
         {ticks.map((t) => (
           <g key={`grid-${t}`}>
             <line
@@ -98,7 +108,6 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
           </g>
         ))}
 
-        {/* Shaded inequality gap area between equality diagonal and Lorenz curve */}
         {analysis.points.length > 0 && (
           <path
             d={`${diagonalPath} L ${xPx(1).toFixed(1)} ${yPx(0).toFixed(1)} Z`}
@@ -107,7 +116,6 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
         )}
         {areaPath && <path d={areaPath} fill="#0E7C66" fillOpacity={0.11} />}
 
-        {/* Perfect Equality Line */}
         <path
           d={diagonalPath}
           fill="none"
@@ -127,12 +135,11 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
           Perfect equality (Gini = 0.00)
         </text>
 
-        {/* Empirical Lorenz Curve */}
         {curvePath && (
           <path d={curvePath} fill="none" stroke="#0E7C66" strokeWidth={2.6} strokeLinejoin="round" />
         )}
 
-        {/* Top 10% Callout Bracket */}
+        {/* Palma / Top-10% Callout */}
         {analysis.points.length >= 5 && (
           <g>
             <line
@@ -146,29 +153,51 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
             />
             <circle cx={top10X} cy={top10Y} r={4} fill="#B45309" />
             <rect
-              x={Math.min(top10X - 196, W - pad.right - 210)}
-              y={Math.max(pad.top + 8, top10Y - 34)}
-              width={186}
+              x={Math.max(pad.left + 8, top10X - 246)}
+              y={Math.max(pad.top + 8, top10Y - 36)}
+              width={236}
               height={26}
               rx={3}
               fill="#FFFBEB"
               stroke="#F59E0B"
             />
             <text
-              x={Math.min(top10X - 103, W - pad.right - 117)}
-              y={Math.max(pad.top + 25, top10Y - 17)}
+              x={Math.max(pad.left + 126, top10X - 128)}
+              y={Math.max(pad.top + 25, top10Y - 19)}
               textAnchor="middle"
               fontFamily="Inter, sans-serif"
               fontSize="11"
               fontWeight="600"
               fill="#92400E"
             >
-              {`Top 10% hold ${formatPct(analysis.top10Share)} of ${metricLabel}`}
+              {`Top 10% hold ${formatPct(analysis.top10Share)} · Palma ${palmaStr}`}
             </text>
           </g>
         )}
 
-        {/* Interactive Data Nodes */}
+        {/* Editorial inline callouts for top 3 individual assets at right ascent */}
+        {topOutliers.map((pt, i) => {
+          const cx = xPx(pt.popShare);
+          const cy = yPx(pt.metricShare);
+          const labelY = Math.min(H - pad.bottom - 14, cy + 16 + i * 16);
+          return (
+            <g key={`leader-${pt.symbol}`}>
+              <line x1={cx} y1={cy} x2={cx - 24} y2={labelY - 3} stroke="#64748B" strokeWidth={0.9} />
+              <text
+                x={cx - 28}
+                y={labelY}
+                textAnchor="end"
+                fontFamily="JetBrains Mono, monospace"
+                fontSize="10.5"
+                fontWeight="600"
+                fill="#0F172A"
+              >
+                {`${pt.symbol.toUpperCase()} (${formatUsdCompact(pt.value)})`}
+              </text>
+            </g>
+          );
+        })}
+
         {analysis.points.map((pt, idx) => (
           <circle
             key={`${pt.symbol}-${idx}`}
@@ -185,7 +214,6 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
           />
         ))}
 
-        {/* Axis Titles */}
         <text
           x={pad.left + plotW / 2}
           y={H - 10}

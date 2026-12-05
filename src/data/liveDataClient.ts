@@ -3,6 +3,7 @@ import type {
   MarketAsset,
   SolanaPoolRecord,
 } from '../engine/types';
+import { enqueueCoingeckoRequest } from './requestQueue';
 import {
   mergeSectorAssets,
   parseCoinGeckoMarkets,
@@ -10,7 +11,6 @@ import {
   type CoinGeckoMarketRow,
   type GeckoTerminalResponse,
 } from './transformers';
-import verifiedSnapshotRaw from './verifiedSnapshot.json';
 
 export interface AtlasDataset {
   provenance: DataProvenance;
@@ -30,7 +30,7 @@ export interface ApiSettings {
   solanaRpcUrl: string;
 }
 
-const CACHE_KEY = 'longtail_atlas_live_cache_v1';
+const CACHE_KEY = 'longtail_atlas_live_cache_v2';
 const CACHE_TTL_MS = 15 * 60 * 1000;
 
 interface CachedPayload {
@@ -43,10 +43,6 @@ interface CachedPayload {
     tokenized_stocks: CoinGeckoMarketRow[];
   };
   pools: GeckoTerminalResponse[];
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function buildCgHeaders(settings: ApiSettings): { base: string; headers: Record<string, string> } {
@@ -111,8 +107,9 @@ export function readCachedLiveDataset(): AtlasDataset | null {
   }
 }
 
-export function loadVerifiedSnapshotDataset(): AtlasDataset {
-  const snap = verifiedSnapshotRaw as {
+export async function loadVerifiedSnapshotDatasetAsync(): Promise<AtlasDataset> {
+  const mod = await import('./verifiedSnapshot.json');
+  const snap = mod.default as {
     capturedAtIso: string;
     ecosystem: CoinGeckoMarketRow[];
     sectors: {
@@ -139,28 +136,44 @@ export function loadVerifiedSnapshotDataset(): AtlasDataset {
   return ds;
 }
 
-async function fetchJsonStrict<T>(url: string, headers: Record<string, string>): Promise<T> {
-  const res = await fetch(url, { headers });
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
+async function fetchJsonStrict<T>(
+  url: string,
+  headers: Record<string, string>,
+  gapMs: number,
+): Promise<T> {
+  return enqueueCoingeckoRequest(gapMs, async () => {
+    let res: Response;
     try {
-      const errJson = await res.json();
-      const msg = errJson?.status?.error_message || errJson?.error;
-      if (msg) detail += `: ${String(msg).slice(0, 140)}`;
+      res = await fetch(url, { headers });
     } catch {
-      // ignore non-json err
+      throw new Error(
+        'Rate limit (HTTP 429) or CORS block on CoinGecko/GeckoTerminal public endpoint. Wait ~30s and retry or supply a CoinGecko Demo API key.',
+      );
     }
-    throw new Error(detail);
-  }
-  return (await res.json()) as T;
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        const msg = errJson?.status?.error_message || errJson?.error;
+        if (msg) detail += `: ${String(msg).slice(0, 140)}`;
+      } catch {
+        // ignore non-json
+      }
+      throw new Error(detail);
+    }
+    return (await res.json()) as T;
+  });
 }
 
 export async function syncLiveMarketData(
   settings: ApiSettings,
   includeAllSectors: boolean,
+  onProgress?: (msg: string) => void,
 ): Promise<AtlasDataset> {
   const { base, headers } = buildCgHeaders(settings);
-  const gapMs = settings.coingeckoApiKey.trim() ? 350 : 1800;
+  const hasKey = Boolean(settings.coingeckoApiKey.trim());
+  const cgGapMs = hasKey ? 350 : 2100;
+  const gtGapMs = hasKey ? 300 : 1200;
   const partialErrors: string[] = [];
 
   const cachedRaw = (() => {
@@ -174,70 +187,88 @@ export async function syncLiveMarketData(
 
   const payload: CachedPayload = {
     fetchedAtIso: new Date().toISOString(),
-    ecosystem: [],
+    ecosystem: cachedRaw?.ecosystem ?? [],
     sectors: {
       defi: cachedRaw?.sectors?.defi ?? [],
       meme: cachedRaw?.sectors?.meme ?? [],
       ai: cachedRaw?.sectors?.ai ?? [],
       tokenized_stocks: cachedRaw?.sectors?.tokenized_stocks ?? [],
     },
-    pools: [],
+    pools: cachedRaw?.pools ?? [],
   };
 
-  // 1. Primary Solana Ecosystem Markets (powers Lorenz + Gini)
-  try {
-    payload.ecosystem = await fetchJsonStrict<CoinGeckoMarketRow[]>(
-      `${base}/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=80&page=1&price_change_percentage=24h`,
-      headers,
-    );
-  } catch (e) {
-    partialErrors.push(`CoinGecko solana-ecosystem: ${e instanceof Error ? e.message : String(e)}`);
-  }
+  let freshEcosystemCount = 0;
+  let freshPoolsCount = 0;
+  let freshSectorCount = 0;
 
-  await sleep(gapMs);
-
-  // 2. GeckoTerminal Solana DEX Pools (pools + new_pools for survival cohort diversity)
-  const gtHeaders: Record<string, string> = { Accept: 'application/json' };
-  if (settings.coingeckoApiKey.trim() && settings.coingeckoTier === 'pro') {
-    gtHeaders['x-cg-pro-api-key'] = settings.coingeckoApiKey.trim();
-  }
-  for (const endpoint of ['pools', 'new_pools']) {
+  if (!includeAllSectors || payload.ecosystem.length === 0) {
+    onProgress?.('Fetching CoinGecko Solana ecosystem markets…');
     try {
-      const gtData = await fetchJsonStrict<GeckoTerminalResponse>(
-        `https://api.geckoterminal.com/api/v2/networks/solana/${endpoint}?include=base_token,quote_token,dex&page=1`,
-        gtHeaders,
+      const eco = await fetchJsonStrict<CoinGeckoMarketRow[]>(
+        `${base}/coins/markets?vs_currency=usd&category=solana-ecosystem&order=volume_desc&per_page=80&page=1&price_change_percentage=24h`,
+        headers,
+        cgGapMs,
       );
-      payload.pools.push(gtData);
+      payload.ecosystem = eco;
+      freshEcosystemCount = eco.length;
     } catch (e) {
-      partialErrors.push(`GeckoTerminal ${endpoint}: ${e instanceof Error ? e.message : String(e)}`);
+      partialErrors.push(`CoinGecko solana-ecosystem: ${e instanceof Error ? e.message : String(e)}`);
     }
-    await sleep(900);
   }
 
-  // 3. Sector Categories (either on-demand or full sync)
-  if (includeAllSectors) {
-    const sectorSpecs: Array<[keyof CachedPayload['sectors'], string]> = [
-      ['tokenized_stocks', 'xstocks-ecosystem'],
-      ['meme', 'solana-meme-coins'],
-      ['ai', 'ai-agents'],
-      ['defi', 'decentralized-finance-defi'],
-    ];
-    for (const [key, slug] of sectorSpecs) {
+  if (!includeAllSectors || payload.pools.length === 0) {
+    const gtHeaders: Record<string, string> = { Accept: 'application/json' };
+    if (hasKey && settings.coingeckoTier === 'pro') {
+      gtHeaders['x-cg-pro-api-key'] = settings.coingeckoApiKey.trim();
+    }
+    const freshPools: GeckoTerminalResponse[] = [];
+    for (const endpoint of ['pools', 'trending_pools', 'new_pools']) {
+      onProgress?.(`Fetching GeckoTerminal Solana ${endpoint.replace('_', ' ')}…`);
       try {
-        payload.sectors[key] = await fetchJsonStrict<CoinGeckoMarketRow[]>(
+        const gtData = await fetchJsonStrict<GeckoTerminalResponse>(
+          `https://api.geckoterminal.com/api/v2/networks/solana/${endpoint}?include=base_token,quote_token,dex&page=1`,
+          gtHeaders,
+          gtGapMs,
+        );
+        freshPools.push(gtData);
+        freshPoolsCount += gtData.data?.length ?? 0;
+      } catch (e) {
+        partialErrors.push(`GeckoTerminal ${endpoint}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    if (freshPools.length > 0) {
+      payload.pools = freshPools;
+    }
+  }
+
+  if (includeAllSectors) {
+    const sectorSpecs: Array<[keyof CachedPayload['sectors'], string, string]> = [
+      ['tokenized_stocks', 'xstocks-ecosystem', 'Tokenized xStocks'],
+      ['meme', 'solana-meme-coins', 'Solana Memes'],
+      ['ai', 'ai-agents', 'AI Agents'],
+      ['defi', 'decentralized-finance-defi', 'DeFi Infrastructure'],
+    ];
+    for (let i = 0; i < sectorSpecs.length; i++) {
+      const [key, slug, label] = sectorSpecs[i];
+      onProgress?.(`Syncing sector ${i + 1}/4: ${label}…`);
+      try {
+        const rows = await fetchJsonStrict<CoinGeckoMarketRow[]>(
           `${base}/coins/markets?vs_currency=usd&category=${slug}&order=volume_desc&per_page=35&page=1&price_change_percentage=24h`,
           headers,
+          cgGapMs,
         );
+        payload.sectors[key] = rows;
+        freshSectorCount += rows.length;
       } catch (e) {
         partialErrors.push(`CoinGecko ${slug}: ${e instanceof Error ? e.message : String(e)}`);
       }
-      await sleep(gapMs);
     }
   }
 
-  // Strict Truthfulness Guard: if primary calls failed completely with zero fresh data, return ERROR state (never silently swap snapshot!)
-  const gotFreshPrimary = payload.ecosystem.length > 0 || payload.pools.length > 0;
-  if (!gotFreshPrimary) {
+  const gotAnyFresh = freshEcosystemCount > 0 || freshPoolsCount > 0 || freshSectorCount > 0;
+  const hasAnyUsableData = payload.ecosystem.length > 0 || payload.pools.length > 0 || freshSectorCount > 0;
+
+  if (!gotAnyFresh && !hasAnyUsableData) {
     return {
       provenance: 'ERROR',
       fetchedAtIso: new Date().toISOString(),
@@ -246,16 +277,18 @@ export async function syncLiveMarketData(
       pools: [],
       errorMessage:
         partialErrors[0] ||
-        'CoinGecko public API rate limit reached or unreachable. Retry shortly or explicitly load a verified snapshot.',
+        'CoinGecko public API rate limit reached. Wait 30–60s and retry, or explicitly load the verified snapshot.',
       partialErrors,
     };
   }
 
-  try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
-  } catch {
-    // storage quota ignored
+  if (gotAnyFresh) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore
+    }
   }
 
-  return materializePayload(payload, 'LIVE_API', partialErrors);
+  return materializePayload(payload, gotAnyFresh ? 'LIVE_API' : 'CACHED_LIVE', partialErrors);
 }

@@ -173,7 +173,7 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
           </label>
           <textarea
             id="story-thesis"
-            rows={2}
+            rows={3}
             className="textarea-well"
             value={thesis}
             onChange={(e) => onThesisChange(e.target.value)}
@@ -204,7 +204,6 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={activeTab === 'onchain'}
             onClick={handleExportPng}
           >
             <Download size={14} />
@@ -213,12 +212,15 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
           <button
             type="button"
             className="btn"
-            disabled={activeTab === 'onchain'}
             onClick={handleExportSvg}
           >
             <FileCode size={14} />
             Export SVG
           </button>
+        </div>
+
+        <div style={{ fontSize: '11px', color: 'var(--ink-muted)', marginBottom: '8px' }} className="mono">
+          {cardAspect === '16:9' ? '2400×1350px Retina PNG / Vector SVG' : '2400×2400px Square PNG / Vector SVG'}
         </div>
 
         <button

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, SlidersHorizontal, AlertTriangle, Database } from 'lucide-react';
 import {
-  loadVerifiedSnapshotDataset,
+  loadVerifiedSnapshotDatasetAsync,
   readCachedLiveDataset,
   syncLiveMarketData,
   type ApiSettings,
@@ -80,6 +80,7 @@ export function App() {
 
   const [dataset, setDataset] = useState<AtlasDataset | null>(() => readCachedLiveDataset());
   const [syncing, setSyncing] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<string>('Syncing CoinGecko & Solana RPC…');
   const [telemetry, setTelemetry] = useState<SolanaTelemetry | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [simAlpha, setSimAlpha] = useState(1.35);
@@ -95,9 +96,10 @@ export function App() {
 
   const runLiveSync = async (includeAllSectors: boolean, customSettings = settings) => {
     setSyncing(true);
+    setSyncProgress('Connecting to CoinGecko API & Solana RPC…');
     try {
       const [marketRes, solRes] = await Promise.all([
-        syncLiveMarketData(customSettings, includeAllSectors),
+        syncLiveMarketData(customSettings, includeAllSectors, (msg) => setSyncProgress(msg)),
         fetchSolanaTelemetry(customSettings.solanaRpcUrl).catch(() => null),
       ]);
       setDataset(marketRes);
@@ -117,6 +119,19 @@ export function App() {
     }
   }, []);
 
+  useEffect(() => {
+    if (
+      activeTab === 'dispersion' &&
+      dataset &&
+      dataset.provenance !== 'SIMULATION' &&
+      dataset.provenance !== 'VERIFIED_SNAPSHOT' &&
+      dataset.sectorAssets.length === 0 &&
+      !syncing
+    ) {
+      void runLiveSync(true);
+    }
+  }, [activeTab, dataset, syncing]);
+
   const handleTabChange = (next: ViewTab) => {
     setActiveTab(next);
     setSelectedAsset(null);
@@ -134,8 +149,9 @@ export function App() {
     }
   };
 
-  const handleLoadSnapshot = () => {
-    setDataset(loadVerifiedSnapshotDataset());
+  const handleLoadSnapshot = async () => {
+    const snap = await loadVerifiedSnapshotDatasetAsync();
+    setDataset(snap);
   };
 
   const handleEnterSimulation = (alpha: number) => {
@@ -177,15 +193,15 @@ export function App() {
   const survivalCohorts = useMemo(() => computeSurvivalCohorts(enrichedPools), [enrichedPools]);
 
   const effectiveSlot = telemetry?.slot ?? dataset?.snapshotSlot ?? null;
+  const isInitialLoading = syncing && !dataset;
   const provenance = dataset?.provenance ?? 'ERROR';
-  const provenanceLabel = formatProvenanceTag(
-    provenance,
-    dataset?.fetchedAtIso ?? null,
-    effectiveSlot,
-  );
+  const provenanceLabel = isInitialLoading
+    ? syncProgress.toUpperCase()
+    : formatProvenanceTag(provenance, dataset?.fetchedAtIso ?? null, effectiveSlot);
 
-  const pillClass =
-    provenance === 'LIVE_API'
+  const pillClass = isInitialLoading
+    ? 'loading'
+    : provenance === 'LIVE_API'
       ? 'live'
       : provenance === 'CACHED_LIVE'
         ? 'cached'
@@ -516,7 +532,7 @@ export function App() {
                   <div style={{ padding: '48px 16px', textAlign: 'center', color: 'var(--ink-muted)' }}>
                     <p style={{ marginBottom: '12px' }}>
                       {syncing
-                        ? 'Loading DeFi, Meme, AI Agents, and Tokenized xStocks categories…'
+                        ? syncProgress
                         : 'Click "Sync All 4 Sectors" or load the verified snapshot to compare cross-sector efficiency.'}
                     </p>
                     {!syncing && (
@@ -563,6 +579,7 @@ export function App() {
                 solanaRpcUrl={settings.solanaRpcUrl}
                 coingeckoApiKey={settings.coingeckoApiKey}
                 requestedMint={requestedMint}
+                svgRef={svgRef}
               />
             )}
 
