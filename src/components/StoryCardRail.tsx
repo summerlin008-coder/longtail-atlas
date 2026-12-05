@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Download, FileCode, Copy, Check } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Download, FileCode, Copy, Check, Eye } from 'lucide-react';
+import { resolveVerifiedMint } from '../data/verifiedMints';
 import {
   buildEditorialThread,
   buildPublicationSvgWrapper,
@@ -11,6 +12,7 @@ import type {
   LorenzAnalysis,
   MarketAsset,
   SectorSummary,
+  SolanaPoolRecord,
   SurvivalCohortSummary,
   ViewTab,
 } from '../engine/types';
@@ -21,15 +23,19 @@ interface StoryCardRailProps {
   onHeadlineChange: (v: string) => void;
   thesis: string;
   onThesisChange: (v: string) => void;
+  methodologyNote: string;
   provenanceLine: string;
   svgRef: React.RefObject<SVGSVGElement | null>;
   lorenz: LorenzAnalysis;
   sectors: SectorSummary[];
   cohorts: SurvivalCohortSummary[];
+  pools: SolanaPoolRecord[];
+  topAssets: MarketAsset[];
   excludeStablecoins: boolean;
   selectedAsset: MarketAsset | null;
   selectedPoint: DispersionPoint | null;
   selectedPool: EnrichedPool | null;
+  onSelectQuickAsset: (asset: MarketAsset) => void;
   onJumpToMintAudit: (mint?: string) => void;
 }
 
@@ -39,42 +45,74 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
   onHeadlineChange,
   thesis,
   onThesisChange,
+  methodologyNote,
   provenanceLine,
   svgRef,
   lorenz,
   sectors,
   cohorts,
+  pools,
+  topAssets,
   excludeStablecoins,
   selectedAsset,
   selectedPoint,
   selectedPool,
+  onSelectQuickAsset,
   onJumpToMintAudit,
 }) => {
   const [cardAspect, setCardAspect] = useState<'16:9' | '1:1'>('16:9');
   const [copiedThread, setCopiedThread] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
   const buildSvgString = (): string | null => {
     const svg = svgRef.current;
     if (!svg) return null;
-    const vb = svg.getAttribute('viewBox')?.split(' ').map(Number) ?? [760, 410];
+    const vb = svg.getAttribute('viewBox')?.split(' ').map(Number) ?? [760, 420];
     const vw = vb[2] || 760;
-    const vh = vb[3] || 410;
+    const vh = vb[3] || 420;
     return buildPublicationSvgWrapper({
       chartSvgInner: svg.innerHTML,
       viewBoxWidth: vw,
       viewBoxHeight: vh,
       headline,
       subtitle: thesis,
+      methodologyNote,
       provenanceLine,
       cardAspect,
     });
   };
 
+  // Keep live SVG preview synchronized with the exact export renderer
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const svgStr = buildSvgString();
+      if (!svgStr) {
+        setPreviewUrl(null);
+        return;
+      }
+      setPreviewUrl(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgStr)}`);
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [
+    activeTab,
+    headline,
+    thesis,
+    methodologyNote,
+    provenanceLine,
+    cardAspect,
+    lorenz,
+    sectors,
+    cohorts,
+    selectedAsset,
+    selectedPoint,
+    selectedPool,
+  ]);
+
   const handleExportSvg = () => {
     const svgStr = buildSvgString();
     if (!svgStr) {
-      setExportStatus('Switch to Lorenz, Sector, or Survival chart view to export SVG.');
+      setExportStatus('Chart SVG not ready yet; wait for data sync to complete.');
       return;
     }
     const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
@@ -90,7 +128,7 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
   const handleExportPng = () => {
     const svgStr = buildSvgString();
     if (!svgStr) {
-      setExportStatus('Switch to Lorenz, Sector, or Survival chart view to export PNG.');
+      setExportStatus('Chart SVG not ready yet; wait for data sync to complete.');
       return;
     }
     const w = 1200;
@@ -148,6 +186,12 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
     }
   };
 
+  const verifiedAssetMint = useMemo(() => {
+    if (selectedPoint) return resolveVerifiedMint(selectedPoint.asset, pools);
+    if (selectedAsset) return resolveVerifiedMint(selectedAsset, pools);
+    return null;
+  }, [selectedPoint, selectedAsset, pools]);
+
   return (
     <aside className="rail-col" aria-label="Editorial Story Studio and Inspector">
       <div className="rail-card">
@@ -157,11 +201,10 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
           <label className="field-label" htmlFor="story-headline">
             Figure headline
           </label>
-          <input
+          <textarea
             id="story-headline"
-            type="text"
-            className="input-well"
-            style={{ width: '100%' }}
+            rows={2}
+            className="textarea-well"
             value={headline}
             onChange={(e) => onHeadlineChange(e.target.value)}
           />
@@ -173,14 +216,14 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
           </label>
           <textarea
             id="story-thesis"
-            rows={3}
+            rows={2}
             className="textarea-well"
             value={thesis}
             onChange={(e) => onThesisChange(e.target.value)}
           />
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
           <span className="field-label" style={{ margin: 0 }}>Card frame ratio</span>
           <div className="tab-strip">
             <button
@@ -199,6 +242,21 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Live Single-Renderer Composition Preview */}
+        {previewUrl && (
+          <div className="story-preview-frame" style={{ marginBottom: '10px' }}>
+            <div className="story-preview-label">
+              <Eye size={12} />
+              <span>Live Export Proof ({cardAspect})</span>
+            </div>
+            <img
+              src={previewUrl}
+              alt={`Live ${cardAspect} publication story card preview`}
+              className={`story-preview-img ${cardAspect === '1:1' ? 'square' : ''}`}
+            />
+          </div>
+        )}
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '8px' }}>
           <button
@@ -277,6 +335,16 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
                 </strong>
               </div>
             </div>
+            {verifiedAssetMint && (
+              <button
+                type="button"
+                className="btn"
+                style={{ width: '100%', marginTop: '10px' }}
+                onClick={() => onJumpToMintAudit(verifiedAssetMint)}
+              >
+                Audit Mint On-Chain
+              </button>
+            )}
           </div>
         ) : selectedPool ? (
           <div style={{ fontSize: '12.5px', lineHeight: 1.55 }} className="tabular">
@@ -314,10 +382,36 @@ export const StoryCardRail: React.FC<StoryCardRailProps> = ({
               <div>Market Cap: <strong>{formatUsdCompact(selectedAsset.marketCapUsd)}</strong></div>
               <div>24h Vol: <strong>{formatUsdCompact(selectedAsset.volume24hUsd)}</strong></div>
             </div>
+            {verifiedAssetMint && (
+              <button
+                type="button"
+                className="btn"
+                style={{ width: '100%', marginTop: '10px' }}
+                onClick={() => onJumpToMintAudit(verifiedAssetMint)}
+              >
+                Audit Mint On-Chain
+              </button>
+            )}
           </div>
         ) : (
           <div style={{ fontSize: '12.5px', color: 'var(--ink-muted)', lineHeight: 1.5 }}>
-            Click any point on a chart or any row in the ledger below to inspect its exact capital efficiency, float ratio, or on-chain SPL Mint state.
+            <p style={{ margin: '0 0 8px' }}>
+              Click any point on a chart or row in the ledger to inspect capital efficiency, float ratio, or verified SPL Mint authority.
+            </p>
+            {topAssets.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                {topAssets.slice(0, 3).map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    className="toggle-chip"
+                    onClick={() => onSelectQuickAsset(a)}
+                  >
+                    Inspect {a.symbol.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

@@ -1,5 +1,14 @@
 # Changelog
 
+## v4.0.0 — Mobbin Benchmark Elevation & Non-Blocking Progressive Data Pipeline
+- Updated `DESIGN_SPEC.md` with verified live Mobbin Web UI benchmarks (Midday Finance, Attio/Dovetail tables, Better Stack/Retool/Hotjar data viz).
+- Isolated CoinGecko vs. GeckoTerminal rate-limit queues (`requestQueue.ts`) and added progressive partial commits in `liveDataClient.ts` so Lorenz renders immediately (~1–2s) without stalling behind pool endpoints.
+- Eliminated `0.000` loading zeros (`—` placeholders until sample commits) and added explicit methodology/sample/denominator strips on every figure.
+- Decoupled Solana Mainnet RPC `getAccountInfo` from GeckoTerminal holder bracket fetches in `OnChainAuditPanel.tsx` with sequence cancellation, and wired `computeWalletLongTailAudit` to live `getTokenAccountsByOwner` (`SPL Mint Audit | Wallet Long-Tail Audit`).
+- Added reusable `SortableLedger.tsx` (clickable column sort with `aria-sort`, `Show All`, and RFC-4180 `Export CSV`) across all three analytical tables.
+- Added synchronized SVG hover crosshairs, external sector legend, diagonal median turnover reference line, overflow markers (`▲ >150x / ▼ <0.04x`), wrapping headline `<textarea>`, and live SVG export proof preview in `StoryCardRail.tsx`.
+- Resolved `390×844` mobile tab clipping (`Lorenz | Sectors | Cohorts | On-Chain` fit cleanly without overflow).
+
 ## v3.0.0 — Judge-Rubric Polish & Multi-Pass Verification
 - Relocated Lorenz Top-10% Palma callout and top-3 asset driver summary into a collision-free upper-left editorial inset (eliminating label overlap on both live data and synthetic simulation curves).
 - Added progressive per-sector rendering in `syncLiveMarketData` so `Sector Quadrant` plots `Tokenized xStocks`, `Solana Memes`, `AI Agents`, and `DeFi` points immediately as each category resolves.

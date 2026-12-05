@@ -414,13 +414,38 @@ body {
   color: var(--accent-atlas);
 }
 
-/* Ledger Table */
+/* Ledger Table & Sortable Toolbar */
 .ledger-controls {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.ledger-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ledger-count-pill {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: var(--bg-well);
+  border: 1px solid var(--border-hairline);
+  border-radius: 3px;
+  padding: 2px 7px;
+}
+
+.ledger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .input-well {
@@ -452,13 +477,43 @@ body {
 
 .data-table th {
   text-align: left;
-  padding: 7px 8px;
+  padding: 0;
   font-size: 11px;
   font-weight: 600;
   color: var(--ink-muted);
   background: var(--bg-well);
   border-bottom: 1px solid var(--border-hairline);
   white-space: nowrap;
+}
+
+.sort-th-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.data-table th.num-right .sort-th-btn {
+  justify-content: flex-end;
+}
+
+.sort-th-btn:hover {
+  color: var(--ink-primary);
+}
+
+.sort-th-btn.active {
+  color: var(--accent-atlas);
+}
+
+.sort-idle-icon {
+  opacity: 0.38;
 }
 
 .data-table td {
@@ -478,6 +533,51 @@ body {
 
 .num-right {
   text-align: right !important;
+}
+
+.methodology-strip {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  background: #F8FAFC;
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  padding: 6px 10px;
+  margin-bottom: 12px;
+}
+
+.story-preview-frame {
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  background: #F8FAFC;
+  padding: 8px;
+}
+
+.story-preview-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  margin-bottom: 6px;
+}
+
+.story-preview-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: 3px;
+  background: #FFFFFF;
+}
+
+.story-preview-img.square {
+  max-height: 220px;
+  object-fit: contain;
+}
+
+.label-mobile {
+  display: none;
 }
 
 /* Right Inspector Rail */
@@ -596,5 +696,28 @@ body {
   }
   .kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tab-strip {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .tab-btn {
+    padding: 6px 8px;
+    font-size: 11.5px;
+    flex: 1 1 auto;
+    text-align: center;
+  }
+  .label-desktop {
+    display: none;
+  }
+  .label-mobile {
+    display: inline;
+  }
+  .ledger-actions {
+    width: 100%;
+  }
+  .ledger-actions .input-well {
+    flex: 1 1 150px;
+    width: auto !important;
   }
 }

@@ -5,6 +5,7 @@ import type { LorenzAnalysis, LorenzPoint } from '../engine/types';
 interface LorenzChartProps {
   analysis: LorenzAnalysis;
   metricLabel: string;
+  selectedSymbol?: string | null;
   svgRef: React.RefObject<SVGSVGElement | null>;
   onSelectAsset?: (symbol: string) => void;
 }
@@ -12,6 +13,7 @@ interface LorenzChartProps {
 export const LorenzChart: React.FC<LorenzChartProps> = ({
   analysis,
   metricLabel,
+  selectedSymbol,
   svgRef,
   onSelectAsset,
 }) => {
@@ -46,6 +48,12 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
 
   const activePoint: LorenzPoint | null =
     hoverIdx !== null && analysis.points[hoverIdx] ? analysis.points[hoverIdx] : null;
+
+  const selectedIdx = useMemo(() => {
+    if (!selectedSymbol) return -1;
+    const sym = selectedSymbol.toLowerCase();
+    return analysis.points.findIndex((p) => p.symbol.toLowerCase() === sym);
+  }, [analysis.points, selectedSymbol]);
 
   const ticks = [0, 0.25, 0.5, 0.75, 1];
   const top10X = xPx(0.9);
@@ -113,7 +121,7 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
             fill="#F8FAFC"
           />
         )}
-        {areaPath && <path d={areaPath} fill="#0E7C66" fillOpacity={0.11} />}
+        {areaPath && <path d={areaPath} fill="#0E7C66" fillOpacity={0.12} />}
 
         <path
           d={diagonalPath}
@@ -134,11 +142,52 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
           Perfect equality (Gini = 0.00)
         </text>
 
+        {/* Subtle Gini Gap annotation inside the inequality wedge */}
+        {analysis.points.length >= 5 && (
+          <text
+            x={xPx(0.68)}
+            y={yPx(0.36)}
+            textAnchor="middle"
+            fontFamily="JetBrains Mono, monospace"
+            fontSize="10.5"
+            fontWeight="600"
+            fill="#64748B"
+          >
+            {`Inequality Gap · Gini ${analysis.gini.toFixed(3)}`}
+          </text>
+        )}
+
         {curvePath && (
           <path d={curvePath} fill="none" stroke="#0E7C66" strokeWidth={2.6} strokeLinejoin="round" />
         )}
 
-        {/* Top-10% vertical cutoff marker + clean upper-left callout box (zero curve overlap) */}
+        {/* Synchronized Hover Crosshair */}
+        {activePoint && (
+          <g pointerEvents="none">
+            <line
+              x1={xPx(activePoint.popShare)}
+              y1={pad.top}
+              x2={xPx(activePoint.popShare)}
+              y2={H - pad.bottom}
+              stroke="#0F172A"
+              strokeOpacity={0.35}
+              strokeWidth={1}
+              strokeDasharray="3 3"
+            />
+            <line
+              x1={pad.left}
+              y1={yPx(activePoint.metricShare)}
+              x2={W - pad.right}
+              y2={yPx(activePoint.metricShare)}
+              stroke="#0F172A"
+              strokeOpacity={0.35}
+              strokeWidth={1}
+              strokeDasharray="3 3"
+            />
+          </g>
+        )}
+
+        {/* Top-10% vertical cutoff marker + clean upper-left callout box */}
         {analysis.points.length >= 5 && (
           <g>
             <line
@@ -152,21 +201,20 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
             />
             <circle cx={top10X} cy={top10Y} r={4.5} fill="#B45309" stroke="#FFFFFF" strokeWidth={1.2} />
 
-            {/* Clean editorial summary inset in open upper-left space */}
             <rect
               x={pad.left + 14}
               y={pad.top + 10}
-              width={254}
+              width={262}
               height={topOutliers.length > 0 ? 52 + topOutliers.length * 16 : 44}
               rx={4}
               fill="#FFFFFF"
-              fillOpacity={0.94}
+              fillOpacity={0.95}
               stroke="#D8E0E8"
             />
             <rect
               x={pad.left + 14}
               y={pad.top + 10}
-              width={254}
+              width={262}
               height={24}
               rx={4}
               fill="#FFFBEB"
@@ -189,11 +237,11 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
               fontWeight="600"
               fill="#526072"
             >
-              {`Largest ${metricLabel} drivers (right ascent):`}
+              {`Largest ${metricLabel} drivers (n=${analysis.assetCount}):`}
             </text>
             {topOutliers.map((pt, idx) => (
               <text
-                key={`inset-${pt.symbol}`}
+                key={`inset-${pt.symbol}-${pt.rank}`}
                 x={pad.left + 24}
                 y={pad.top + 64 + idx * 16}
                 fontFamily="JetBrains Mono, monospace"
@@ -207,21 +255,36 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
           </g>
         )}
 
-        {analysis.points.map((pt, idx) => (
-          <circle
-            key={`${pt.symbol}-${idx}`}
-            cx={xPx(pt.popShare)}
-            cy={yPx(pt.metricShare)}
-            r={hoverIdx === idx ? 5.5 : 3}
-            fill={hoverIdx === idx ? '#0F172A' : '#0E7C66'}
-            stroke="#FFFFFF"
-            strokeWidth={1}
-            style={{ cursor: 'pointer' }}
-            onMouseEnter={() => setHoverIdx(idx)}
-            onMouseLeave={() => setHoverIdx(null)}
-            onClick={() => onSelectAsset?.(pt.symbol)}
-          />
-        ))}
+        {analysis.points.map((pt, idx) => {
+          const isSel = idx === selectedIdx;
+          const isHov = hoverIdx === idx;
+          return (
+            <g key={`${pt.symbol}-${idx}`}>
+              {(isSel || isHov) && (
+                <circle
+                  cx={xPx(pt.popShare)}
+                  cy={yPx(pt.metricShare)}
+                  r={8}
+                  fill="none"
+                  stroke={isHov ? '#0F172A' : '#0E7C66'}
+                  strokeWidth={1.5}
+                />
+              )}
+              <circle
+                cx={xPx(pt.popShare)}
+                cy={yPx(pt.metricShare)}
+                r={isHov || isSel ? 5 : 3}
+                fill={isHov || isSel ? '#0F172A' : '#0E7C66'}
+                stroke="#FFFFFF"
+                strokeWidth={1}
+                style={{ cursor: 'pointer' }}
+                onMouseEnter={() => setHoverIdx(idx)}
+                onMouseLeave={() => setHoverIdx(null)}
+                onClick={() => onSelectAsset?.(pt.symbol)}
+              />
+            </g>
+          );
+        })}
 
         <text
           x={pad.left + plotW / 2}

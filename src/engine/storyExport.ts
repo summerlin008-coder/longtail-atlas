@@ -77,12 +77,12 @@ export function buildEditorialThread(params: {
   } else if (activeTab === 'survival') {
     for (const c of cohorts.filter((x) => x.count > 0)) {
       lines.push(
-        `• Pool cohort ${c.label} (n=${c.count}): median depth turnover ${c.medianDepthTurnover.toFixed(2)}x, unique-trader ratio ${(c.medianTraderUniqueness * 100).toFixed(1)}%`,
+        `• Age cohort ${c.label} (n=${c.count}): median depth turnover ${c.medianDepthTurnover.toFixed(2)}x, unique-trader ratio ${(c.medianTraderUniqueness * 100).toFixed(1)}%`,
       );
     }
   } else {
     lines.push(
-      '• Live Solana Mainnet SPL Mint holder concentration audit & wallet long-tail exposure diagnostics.',
+      '• Live Solana Mainnet SPL Mint authority, supply & holder bracket audit + wallet long-tail diagnostics.',
     );
   }
 
@@ -96,6 +96,7 @@ export function buildPublicationSvgWrapper(params: {
   viewBoxHeight: number;
   headline: string;
   subtitle: string;
+  methodologyNote?: string;
   provenanceLine: string;
   cardAspect: '16:9' | '1:1';
 }): string {
@@ -103,7 +104,7 @@ export function buildPublicationSvgWrapper(params: {
   const outH = params.cardAspect === '16:9' ? 675 : 1200;
   const padX = 56;
   const headerH = 126;
-  const footerH = 62;
+  const footerH = 66;
   const availW = outW - padX * 2;
 
   const esc = (s: string) =>
@@ -124,8 +125,12 @@ export function buildPublicationSvgWrapper(params: {
     return [line1, line2];
   };
 
+  const [head1, head2] = wrapText(params.headline, 68);
   const [sub1, sub2] = wrapText(params.subtitle, 96);
-  const effectiveHeaderH = sub2 ? 140 : headerH;
+  let effectiveHeaderH = headerH;
+  if (head2) effectiveHeaderH += 26;
+  if (sub2) effectiveHeaderH += 18;
+  const head2Offset = head2 ? 32 : 0;
   const effAvailH = outH - effectiveHeaderH - footerH - 20;
   const effScale = Math.min(availW / params.viewBoxWidth, effAvailH / params.viewBoxHeight);
   const effDrawW = params.viewBoxWidth * effScale;
@@ -136,17 +141,19 @@ export function buildPublicationSvgWrapper(params: {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="0 0 ${outW} ${outH}">
   <rect width="${outW}" height="${outH}" fill="#FFFFFF"/>
   <rect x="0" y="0" width="${outW}" height="6" fill="#0E7C66"/>
-  <text x="${padX}" y="52" font-family="Newsreader, Georgia, serif" font-size="31" font-weight="700" fill="#0F172A">${esc(params.headline.slice(0, 74))}</text>
-  <text x="${padX}" y="82" font-family="Inter, system-ui, sans-serif" font-size="15.5" fill="#526072">${esc(sub1)}</text>
-  ${sub2 ? `<text x="${padX}" y="103" font-family="Inter, system-ui, sans-serif" font-size="15.5" fill="#526072">${esc(sub2)}</text>` : ''}
-  <line x1="${padX}" y1="${effectiveHeaderH - 16}" x2="${outW - padX}" y2="${effectiveHeaderH - 16}" stroke="#D8E0E8" stroke-width="1"/>
+  <text x="${padX}" y="48" font-family="Newsreader, Georgia, serif" font-size="29" font-weight="700" fill="#0F172A">${esc(head1)}</text>
+  ${head2 ? `<text x="${padX}" y="79" font-family="Newsreader, Georgia, serif" font-size="29" font-weight="700" fill="#0F172A">${esc(head2)}</text>` : ''}
+  <text x="${padX}" y="${78 + head2Offset}" font-family="Inter, system-ui, sans-serif" font-size="15" fill="#526072">${esc(sub1)}</text>
+  ${sub2 ? `<text x="${padX}" y="${99 + head2Offset}" font-family="Inter, system-ui, sans-serif" font-size="15" fill="#526072">${esc(sub2)}</text>` : ''}
+  <line x1="${padX}" y1="${effectiveHeaderH - 14}" x2="${outW - padX}" y2="${effectiveHeaderH - 14}" stroke="#D8E0E8" stroke-width="1"/>
 
   <g transform="translate(${effOffsetX.toFixed(1)}, ${effOffsetY.toFixed(1)}) scale(${effScale.toFixed(4)})">
     ${params.chartSvgInner}
   </g>
 
   <line x1="${padX}" y1="${outH - footerH}" x2="${outW - padX}" y2="${outH - footerH}" stroke="#D8E0E8" stroke-width="1"/>
-  <text x="${padX}" y="${outH - 24}" font-family="JetBrains Mono, monospace" font-size="13" fill="#526072">${esc(params.provenanceLine)}</text>
-  <text x="${outW - padX}" y="${outH - 24}" text-anchor="end" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#0E7C66">LongTail Atlas · Data by CoinGecko API</text>
+  ${params.methodologyNote ? `<text x="${padX}" y="${outH - 42}" font-family="Inter, system-ui, sans-serif" font-size="11.5" fill="#526072">${esc(params.methodologyNote.slice(0, 128))}</text>` : ''}
+  <text x="${padX}" y="${outH - 20}" font-family="JetBrains Mono, monospace" font-size="12.5" fill="#526072">${esc(params.provenanceLine)}</text>
+  <text x="${outW - padX}" y="${outH - 20}" text-anchor="end" font-family="Inter, system-ui, sans-serif" font-size="13.5" font-weight="600" fill="#0E7C66">LongTail Atlas · Data by CoinGecko API</text>
 </svg>`;
 }

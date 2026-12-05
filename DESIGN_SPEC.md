@@ -2,10 +2,11 @@
 
 ## 1. Visual Direction & Benchmarks
 - **Product Identity**: *LongTail Atlas* — Interactive Data Journalism & Solana Market Structure Atlas Studio for researchers, economists, and crypto media creators.
-- **Public Visual Benchmarks**:
-  - **Our World in Data Grapher** (`ref_owid_grapher.png`): Authoritative editorial chart frame, serif figure headlines paired with clean tabular sans controls, integrated chart-mode switcher (`Chart | Dispersion | Survival | On-Chain`), right-hand searchable ranking inspector, and inline export attribution badge.
-  - **Artemis Terminal** (`ref_artemis.png`): Compact single-line utility top bar (`52px`), crisp `1px` hairline structural borders instead of drop-shadow card walls, neutral tonal contrast for active pills and input wells.
-  - **Superteam × CoinGecko Long Tail** (`ref_superteam_longtail.png`): Crisp white editorial grid aesthetic paired with authoritative CoinGecko attribution.
+- **Public Visual Benchmarks (Verified via Live Screenshots)**:
+  - **Mobbin Web UI — Midday Finance (`benchmark_mobbin_4.png`)**: Ultra-clean financial dashboard framing on `#FFFFFF` surfaces separated by crisp `1px` structural hairlines (`zero` box-shadows), prominent tabular display metrics paired with subtle comparative period subtitles, top-right aligned inline chart legends, and dense monochrome-neutral transaction ledgers with square `6px` status dots and instant CSV/export affordances.
+  - **Mobbin Web UI — Attio & Dovetail Tables (`benchmark_mobbin_2.png`)**: Compact single-row table control bar (`Sort`, `Filter`, row-count indicator, `Export`), clickable column headers with ascending/descending sort direction indicators, soft-tinted semantic status pills, and sticky bottom summary counts.
+  - **Mobbin Web UI — Better Stack, Retool, Hotjar & Square Data Visualization (`benchmark_mobbin_1.png`, `benchmark_mobbin_3.png`)**: Synchronized hover crosshairs, right-hand inspector studio rail for live chart configuration/preview, dashed reference lines for baseline benchmarks, and clean time/cohort segmented selectors above the focal plot.
+  - **Our World in Data Grapher & Artemis Terminal**: Authoritative editorial serif figure headlines (`Newsreader`) paired with single-line `52px` utility header, inline provenance telemetry, and bottom attribution footer (`Data by CoinGecko API`).
 
 ## 2. Color Tokens (Strictly 6 Named Tokens)
 | Token | Hex | Semantic Role |

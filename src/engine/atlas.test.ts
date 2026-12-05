@@ -23,6 +23,9 @@ import {
   isValidSolanaAddress,
 } from './onchainConcentration';
 import { buildEditorialThread, buildPublicationSvgWrapper, formatProvenanceTag } from './storyExport';
+import { buildCsvDocument } from './csvExport';
+import { resolveVerifiedMint } from '../data/verifiedMints';
+import { enqueueCoingeckoRequest, enqueueGeckoterminalRequest } from '../data/requestQueue';
 import type { MarketAsset, SolanaPoolRecord } from './types';
 
 describe('Lorenz & Gini Concentration Engine', () => {
@@ -234,12 +237,48 @@ describe('On-Chain SPL Mint Concentration & Story Export Engine', () => {
       chartSvgInner: '<rect width="10" height="10" />',
       viewBoxWidth: 760,
       viewBoxHeight: 420,
-      headline: 'Stocks & DeFi <Test>',
+      headline: 'Stocks & DeFi <Test> Multi-Line Headline Verification for Publication Export Studio',
       subtitle: 'Escaped & Verified',
+      methodologyNote: 'Sample: n=74 assets · Excl. stablecoins',
       provenanceLine: 'LIVE',
       cardAspect: '1:1',
     });
     expect(squareSvg).toContain('width="1200" height="1200"');
     expect(squareSvg).toContain('&lt;Test&gt;');
+    expect(squareSvg).toContain('Sample: n=74 assets');
+  });
+
+  it('builds RFC-4180 CSV documents, resolves verified mints strictly, and isolates API queues', async () => {
+    const csv = buildCsvDocument({
+      provenanceComment: 'Test Export · Data by CoinGecko API',
+      headers: ['Asset', 'Volume'],
+      rows: [
+        ['Solana, "SOL"', 1000],
+        ['Jupiter', 250],
+      ],
+    });
+    expect(csv).toContain('# Test Export');
+    expect(csv).toContain('"Solana, ""SOL""",1000');
+
+    expect(
+      resolveVerifiedMint({ id: 'jupiter-exchange-solana', symbol: 'jup' }, []),
+    ).toBe('JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN');
+    expect(
+      resolveVerifiedMint({ id: 'unknown-token', symbol: 'FAKE' }, []),
+    ).toBeNull();
+
+    // Queue isolation check: long CoinGecko task does not stall GeckoTerminal channel
+    const events: string[] = [];
+    const slowCg = enqueueCoingeckoRequest(0, async () => {
+      await new Promise((r) => setTimeout(r, 45));
+      events.push('cg');
+      return 'cg';
+    });
+    const fastGt = enqueueGeckoterminalRequest(0, async () => {
+      events.push('gt');
+      return 'gt';
+    });
+    await Promise.all([slowCg, fastGt]);
+    expect(events[0]).toBe('gt');
   });
 });

@@ -30,6 +30,7 @@ import { SurvivalChart } from './components/SurvivalChart';
 import { OnChainAuditPanel } from './components/OnChainAuditPanel';
 import { StoryCardRail } from './components/StoryCardRail';
 import { SettingsModal } from './components/SettingsModal';
+import { SortableLedger, type LedgerColumn } from './components/SortableLedger';
 
 const DEFAULT_HEADLINES: Record<ViewTab, { title: string; thesis: string }> = {
   lorenz: {
@@ -43,14 +44,14 @@ const DEFAULT_HEADLINES: Record<ViewTab, { title: string; thesis: string }> = {
       'Cross-sector comparison of FDV scale versus 24-hour trading volume across DeFi, Solana Memes, AI Agents, and Tokenized Stocks.',
   },
   survival: {
-    title: 'Newborn Solana DEX pools churn harder with thinner unique-trader breadth',
+    title: 'Younger Solana DEX pools show wider turnover spread with thinner trader breadth',
     thesis:
-      'Liquidity depth turnover (Volume / Reserve) and unique-trader ratios stratified across pool creation age cohorts.',
+      'Cross-sectional liquidity depth turnover (Volume / Reserve) and unique-trader ratios stratified across pool creation age cohorts.',
   },
   onchain: {
     title: 'On-chain SPL Mint authority & multi-bracket holder Gini verification',
     thesis:
-      'Live Solana Mainnet RPC account parsing paired with CoinGecko / GeckoTerminal holder concentration brackets.',
+      'Live Solana Mainnet RPC account parsing paired with CoinGecko / GeckoTerminal holder concentration brackets and wallet long-tail scans.',
   },
 };
 
@@ -93,8 +94,10 @@ export function App() {
 
   const [headlines, setHeadlines] = useState(DEFAULT_HEADLINES);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const dataEpochRef = useRef(0);
 
   const runLiveSync = async (includeAllSectors: boolean, customSettings = settings) => {
+    const epoch = ++dataEpochRef.current;
     setSyncing(true);
     setSyncProgress('Connecting to CoinGecko API & Solana RPC…');
     try {
@@ -103,11 +106,15 @@ export function App() {
           customSettings,
           includeAllSectors,
           (msg) => setSyncProgress(msg),
-          (partial) => setDataset(partial),
+          (partial) => {
+            if (dataEpochRef.current === epoch) setDataset(partial);
+          },
         ),
         fetchSolanaTelemetry(customSettings.solanaRpcUrl).catch(() => null),
       ]);
-      setDataset(marketRes);
+      if (dataEpochRef.current === epoch) {
+        setDataset(marketRes);
+      }
       if (solRes) setTelemetry(solRes);
     } finally {
       setSyncing(false);
@@ -131,6 +138,7 @@ export function App() {
       dataset.provenance !== 'SIMULATION' &&
       dataset.provenance !== 'VERIFIED_SNAPSHOT' &&
       dataset.sectorAssets.length === 0 &&
+      dataset.sourceStatus?.sectors !== 'error' &&
       !syncing
     ) {
       void runLiveSync(true);
@@ -148,6 +156,7 @@ export function App() {
       dataset.provenance !== 'SIMULATION' &&
       dataset.provenance !== 'VERIFIED_SNAPSHOT' &&
       dataset.sectorAssets.length === 0 &&
+      dataset.sourceStatus?.sectors !== 'error' &&
       !syncing
     ) {
       void runLiveSync(true);
@@ -155,11 +164,13 @@ export function App() {
   };
 
   const handleLoadSnapshot = async () => {
+    dataEpochRef.current += 1;
     const snap = await loadVerifiedSnapshotDatasetAsync();
     setDataset(snap);
   };
 
   const handleEnterSimulation = (alpha: number) => {
+    dataEpochRef.current += 1;
     setSimAlpha(alpha);
     const sim = generateDeterministicParetoSimulation({ alpha, count: 50 });
     setDataset({
@@ -168,6 +179,11 @@ export function App() {
       ecosystem: sim.ecosystem,
       sectorAssets: sim.sectorAssets,
       pools: sim.pools,
+      sourceStatus: {
+        ecosystem: 'simulation',
+        sectors: 'simulation',
+        pools: 'simulation',
+      },
     });
   };
 
@@ -198,13 +214,13 @@ export function App() {
   const survivalCohorts = useMemo(() => computeSurvivalCohorts(enrichedPools), [enrichedPools]);
 
   const effectiveSlot = telemetry?.slot ?? dataset?.snapshotSlot ?? null;
-  const isInitialLoading = syncing && !dataset;
-  const provenance = dataset?.provenance ?? 'ERROR';
-  const provenanceLabel = isInitialLoading
+  const isInitialEcoLoading = syncing && (!dataset || dataset.ecosystem.length === 0);
+  const provenance = dataset?.provenance ?? (syncing ? 'LIVE_API' : 'ERROR');
+  const provenanceLabel = isInitialEcoLoading
     ? syncProgress.toUpperCase()
     : formatProvenanceTag(provenance, dataset?.fetchedAtIso ?? null, effectiveSlot);
 
-  const pillClass = isInitialLoading
+  const pillClass = isInitialEcoLoading
     ? 'loading'
     : provenance === 'LIVE_API'
       ? 'live'
@@ -218,15 +234,33 @@ export function App() {
 
   const currentStory = headlines[activeTab];
 
+  // Explicit Methodology Context Strip (Sample, Filter, Denominator)
+  const methodologyNote = useMemo(() => {
+    if (activeTab === 'lorenz') {
+      const denom = lorenzAnalysis.assetCount > 0 ? formatUsdCompact(lorenzAnalysis.totalValue) : 'pending';
+      const excl = excludeStablecoins ? 'Excluding global fiat stablecoins (USDT/USDC/USDS/PYUSD/USDe)' : 'Including global fiat stablecoins';
+      return `Sample: n=${lorenzAnalysis.assetCount} Solana ecosystem assets · ${excl} · Denominator (${lorenzMetric === 'volume' ? '24h Volume' : 'Market Cap'}): ${denom}`;
+    }
+    if (activeTab === 'dispersion') {
+      const visibleCount = dispersion.allPoints.filter((p) => activeSectors[p.sector]).length;
+      return `Sample: n=${visibleCount} assets across active sectors · Log-log FDV vs 24h Volume · Median turnover ${(dispersion.globalMedianTurnover * 100).toFixed(1)}%`;
+    }
+    if (activeTab === 'survival') {
+      return `Sample: n=${enrichedPools.length} active Solana DEX pools (cross-sectional age-cohort turnover, not longitudinal survival) · Organic threshold ≥35% unique traders/tx`;
+    }
+    return `Live Solana Mainnet JSON-RPC (getAccountInfo / getTokenAccountsByOwner) paired with CoinGecko & GeckoTerminal holder brackets`;
+  }, [activeTab, lorenzAnalysis, excludeStablecoins, lorenzMetric, dispersion, activeSectors, enrichedPools.length]);
+
+  // Filtered collections (full list — SortableLedger handles typed sorting, Show All, and CSV export)
   const filteredLedgerAssets = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const sorted = [...lorenzAssets].sort((a, b) =>
+    const base = [...lorenzAssets].sort((a, b) =>
       lorenzMetric === 'volume' ? b.volume24hUsd - a.volume24hUsd : b.marketCapUsd - a.marketCapUsd,
     );
-    if (!q) return sorted.slice(0, 25);
-    return sorted
-      .filter((a) => a.name.toLowerCase().includes(q) || a.symbol.toLowerCase().includes(q))
-      .slice(0, 25);
+    if (!q) return base;
+    return base.filter(
+      (a) => a.name.toLowerCase().includes(q) || a.symbol.toLowerCase().includes(q),
+    );
   }, [lorenzAssets, lorenzMetric, searchQuery]);
 
   const filteredDispersion = useMemo(() => {
@@ -238,23 +272,252 @@ export function App() {
           !q ||
           p.asset.name.toLowerCase().includes(q) ||
           p.asset.symbol.toLowerCase().includes(q),
-      )
-      .sort((a, b) => b.turnoverRatio - a.turnoverRatio)
-      .slice(0, 30);
+      );
   }, [dispersion.allPoints, activeSectors, searchQuery]);
 
   const filteredPools = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return enrichedPools
-      .filter(
-        (p) =>
-          !q ||
-          p.name.toLowerCase().includes(q) ||
-          p.dexName.toLowerCase().includes(q),
-      )
-      .sort((a, b) => b.volume24hUsd - a.volume24hUsd)
-      .slice(0, 30);
+    return enrichedPools.filter(
+      (p) =>
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.dexName.toLowerCase().includes(q) ||
+        p.baseSymbol.toLowerCase().includes(q),
+    );
   }, [enrichedPools, searchQuery]);
+
+  // Scoped panel warning (only shown inside the affected tab, never pushing global mobile tabs down)
+  const scopedFeedError =
+    activeTab === 'lorenz'
+      ? dataset?.sourceErrors?.ecosystem
+      : activeTab === 'dispersion'
+        ? dataset?.sourceErrors?.sectors
+        : activeTab === 'survival'
+          ? dataset?.sourceErrors?.pools
+          : undefined;
+
+  const lorenzColumns: Array<LedgerColumn<MarketAsset>> = useMemo(() => {
+    const total = lorenzAnalysis.totalValue;
+    return [
+      {
+        key: 'name',
+        label: 'Asset',
+        align: 'left',
+        sortValue: (a) => a.symbol.toUpperCase(),
+        render: (a, idx) => (
+          <>
+            <span className="mono" style={{ color: 'var(--ink-muted)', marginRight: '6px' }}>
+              #{idx + 1}
+            </span>
+            <strong>{a.symbol.toUpperCase()}</strong>{' '}
+            <span style={{ color: 'var(--ink-muted)' }}>{a.name}</span>
+          </>
+        ),
+        csvValue: (a) => `${a.symbol.toUpperCase()} (${a.name})`,
+      },
+      {
+        key: 'price',
+        label: 'Price',
+        align: 'right',
+        sortValue: (a) => a.priceUsd,
+        render: (a) => `$${a.priceUsd < 0.01 ? a.priceUsd.toFixed(6) : a.priceUsd.toFixed(3)}`,
+        csvValue: (a) => a.priceUsd,
+      },
+      {
+        key: 'change',
+        label: '24h Move',
+        align: 'right',
+        sortValue: (a) => a.priceChange24hPct,
+        render: (a) => (
+          <span style={{ color: a.priceChange24hPct >= 0 ? 'var(--accent-atlas)' : 'var(--accent-amber)' }}>
+            {a.priceChange24hPct >= 0 ? '+' : ''}
+            {a.priceChange24hPct.toFixed(2)}%
+          </span>
+        ),
+        csvValue: (a) => Number(a.priceChange24hPct.toFixed(4)),
+      },
+      {
+        key: 'mcap',
+        label: 'Market Cap',
+        align: 'right',
+        sortValue: (a) => a.marketCapUsd,
+        render: (a) => formatUsdCompact(a.marketCapUsd),
+        csvValue: (a) => a.marketCapUsd,
+      },
+      {
+        key: 'vol',
+        label: '24h Volume',
+        align: 'right',
+        sortValue: (a) => a.volume24hUsd,
+        render: (a) => formatUsdCompact(a.volume24hUsd),
+        csvValue: (a) => a.volume24hUsd,
+      },
+      {
+        key: 'share',
+        label: 'Share %',
+        align: 'right',
+        sortValue: (a) =>
+          total > 0 ? (lorenzMetric === 'volume' ? a.volume24hUsd : a.marketCapUsd) / total : 0,
+        render: (a) => {
+          const val = lorenzMetric === 'volume' ? a.volume24hUsd : a.marketCapUsd;
+          return total > 0 ? `${((val / total) * 100).toFixed(2)}%` : '—';
+        },
+        csvValue: (a) => {
+          const val = lorenzMetric === 'volume' ? a.volume24hUsd : a.marketCapUsd;
+          return total > 0 ? Number(((val / total) * 100).toFixed(4)) : null;
+        },
+      },
+      {
+        key: 'turnover',
+        label: 'Vol / MC',
+        align: 'right',
+        sortValue: (a) => (a.marketCapUsd > 0 ? a.volume24hUsd / a.marketCapUsd : null),
+        render: (a) =>
+          a.marketCapUsd > 0 ? `${((a.volume24hUsd / a.marketCapUsd) * 100).toFixed(1)}%` : '—',
+        csvValue: (a) =>
+          a.marketCapUsd > 0 ? Number(((a.volume24hUsd / a.marketCapUsd) * 100).toFixed(2)) : null,
+      },
+    ];
+  }, [lorenzAnalysis.totalValue, lorenzMetric]);
+
+  const dispersionColumns: Array<LedgerColumn<DispersionPoint>> = useMemo(
+    () => [
+      {
+        key: 'asset',
+        label: 'Asset',
+        align: 'left',
+        sortValue: (p) => p.asset.symbol.toUpperCase(),
+        render: (p) => (
+          <>
+            <strong>{p.asset.symbol.toUpperCase()}</strong>{' '}
+            <span style={{ color: 'var(--ink-muted)' }}>{p.asset.name}</span>
+          </>
+        ),
+        csvValue: (p) => `${p.asset.symbol.toUpperCase()} (${p.asset.name})`,
+      },
+      {
+        key: 'sector',
+        label: 'Sector',
+        align: 'left',
+        sortValue: (p) => SECTOR_META[p.sector].label,
+        render: (p) => (
+          <span className="sector-badge" style={{ color: SECTOR_META[p.sector].color }}>
+            {SECTOR_META[p.sector].label}
+          </span>
+        ),
+        csvValue: (p) => SECTOR_META[p.sector].label,
+      },
+      {
+        key: 'quadrant',
+        label: 'Quadrant',
+        align: 'left',
+        sortValue: (p) => p.quadrant,
+        render: (p) => p.quadrant,
+        csvValue: (p) => p.quadrant,
+      },
+      {
+        key: 'fdv',
+        label: 'FDV',
+        align: 'right',
+        sortValue: (p) => p.asset.fdvUsd,
+        render: (p) => formatUsdCompact(p.asset.fdvUsd),
+        csvValue: (p) => p.asset.fdvUsd,
+      },
+      {
+        key: 'vol',
+        label: '24h Volume',
+        align: 'right',
+        sortValue: (p) => p.asset.volume24hUsd,
+        render: (p) => formatUsdCompact(p.asset.volume24hUsd),
+        csvValue: (p) => p.asset.volume24hUsd,
+      },
+      {
+        key: 'turnover',
+        label: 'Vol / FDV',
+        align: 'right',
+        sortValue: (p) => p.turnoverRatio,
+        render: (p) => `${(p.turnoverRatio * 100).toFixed(2)}%`,
+        csvValue: (p) => Number((p.turnoverRatio * 100).toFixed(4)),
+      },
+      {
+        key: 'float',
+        label: 'Float %',
+        align: 'right',
+        sortValue: (p) => p.floatRatio,
+        render: (p) => (p.floatRatio != null ? `${(p.floatRatio * 100).toFixed(1)}%` : '—'),
+        csvValue: (p) => (p.floatRatio != null ? Number((p.floatRatio * 100).toFixed(2)) : null),
+      },
+    ],
+    [],
+  );
+
+  const poolColumns: Array<LedgerColumn<EnrichedPool>> = useMemo(
+    () => [
+      {
+        key: 'pool',
+        label: 'Pool',
+        align: 'left',
+        sortValue: (p) => p.name,
+        render: (p) => <strong>{p.name}</strong>,
+        csvValue: (p) => p.name,
+      },
+      {
+        key: 'dex',
+        label: 'DEX',
+        align: 'left',
+        sortValue: (p) => p.dexName,
+        render: (p) => p.dexName,
+        csvValue: (p) => p.dexName,
+      },
+      {
+        key: 'age',
+        label: 'Age',
+        align: 'right',
+        sortValue: (p) => p.ageDays,
+        render: (p) => `${p.ageDays.toFixed(1)}d`,
+        csvValue: (p) => Number(p.ageDays.toFixed(2)),
+      },
+      {
+        key: 'reserve',
+        label: 'Reserve',
+        align: 'right',
+        sortValue: (p) => p.reserveUsd,
+        render: (p) => formatUsdCompact(p.reserveUsd),
+        csvValue: (p) => p.reserveUsd,
+      },
+      {
+        key: 'vol',
+        label: '24h Volume',
+        align: 'right',
+        sortValue: (p) => p.volume24hUsd,
+        render: (p) => formatUsdCompact(p.volume24hUsd),
+        csvValue: (p) => p.volume24hUsd,
+      },
+      {
+        key: 'turn',
+        label: 'Depth Turn',
+        align: 'right',
+        sortValue: (p) => p.depthTurnover,
+        render: (p) => `${p.depthTurnover.toFixed(2)}x`,
+        csvValue: (p) => Number(p.depthTurnover.toFixed(4)),
+      },
+      {
+        key: 'uniq',
+        label: 'Unique / Tx',
+        align: 'right',
+        sortValue: (p) => p.traderUniqueness,
+        render: (p) => `${(p.traderUniqueness * 100).toFixed(1)}%`,
+        csvValue: (p) => Number((p.traderUniqueness * 100).toFixed(2)),
+      },
+    ],
+    [],
+  );
+
+  const quickTopAssets = useMemo(() => {
+    if (activeTab === 'lorenz') return filteredLedgerAssets.slice(0, 3);
+    if (activeTab === 'dispersion') return filteredDispersion.slice(0, 3).map((p) => p.asset);
+    return [];
+  }, [activeTab, filteredLedgerAssets, filteredDispersion]);
 
   return (
     <div>
@@ -298,75 +561,7 @@ export function App() {
 
       <main className="workspace">
         <section className="main-col">
-          {/* Truthfulness & Rate-Limit Notice Banner */}
-          {dataset?.provenance === 'ERROR' && (
-            <div className="notice-banner" role="alert">
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <AlertTriangle size={16} />
-                <span>
-                  <strong>Live API Sync Unavailable:</strong> {dataset.errorMessage}
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                <button type="button" className="btn" onClick={() => runLiveSync(activeTab === 'dispersion')}>
-                  Retry Live Sync
-                </button>
-                <button type="button" className="btn btn-primary" onClick={handleLoadSnapshot}>
-                  Load Verified Captured Snapshot
-                </button>
-                <button type="button" className="btn btn-amber" onClick={() => handleEnterSimulation(simAlpha)}>
-                  Enter Deterministic Simulation
-                </button>
-              </div>
-            </div>
-          )}
-
-          {dataset?.provenance !== 'ERROR' &&
-            dataset?.partialErrors &&
-            dataset.partialErrors.length > 0 && (
-              <div className="notice-banner" role="status">
-                <span>
-                  <strong>Partial Rate Limit Notice:</strong> {dataset.partialErrors[0]}
-                </span>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={syncing}
-                    onClick={() => runLiveSync(activeTab === 'dispersion')}
-                  >
-                    Retry Missing Feeds
-                  </button>
-                  <button type="button" className="btn btn-primary" onClick={handleLoadSnapshot}>
-                    Load Verified Captured Snapshot
-                  </button>
-                </div>
-              </div>
-            )}
-
-          {dataset?.provenance === 'SIMULATION' && (
-            <div className="notice-banner">
-              <span>
-                <strong>DETERMINISTIC SIMULATION ONLY:</strong> Viewing synthetic Pareto power-law model (α = {simAlpha.toFixed(2)}). Not live CoinGecko data.
-              </span>
-              <button type="button" className="btn btn-primary" onClick={() => runLiveSync(false)}>
-                Exit to Live CoinGecko Sync
-              </button>
-            </div>
-          )}
-
-          {dataset?.provenance === 'VERIFIED_SNAPSHOT' && (
-            <div className="notice-banner" style={{ background: '#EFF6FF', borderColor: '#93C5FD', color: '#1E3A8A' }}>
-              <span>
-                <strong>VERIFIED CAPTURED SNAPSHOT:</strong> Historical unmodified CoinGecko & GeckoTerminal payload captured at {dataset.fetchedAtIso.replace('T', ' ').slice(0, 19)} UTC.
-              </span>
-              <button type="button" className="btn" onClick={() => runLiveSync(activeTab === 'dispersion')}>
-                Attempt Live Re-Sync
-              </button>
-            </div>
-          )}
-
-          {/* View Switcher & Methodology Controls */}
+          {/* View Switcher & Methodology Controls pinned cleanly at top */}
           <div className="controls-bar">
             <nav className="tab-strip" aria-label="Analytical views">
               <button
@@ -374,28 +569,32 @@ export function App() {
                 className={`tab-btn ${activeTab === 'lorenz' ? 'active' : ''}`}
                 onClick={() => handleTabChange('lorenz')}
               >
-                Lorenz & Gini
+                <span className="label-desktop">Lorenz &amp; Gini</span>
+                <span className="label-mobile">Lorenz</span>
               </button>
               <button
                 type="button"
                 className={`tab-btn ${activeTab === 'dispersion' ? 'active' : ''}`}
                 onClick={() => handleTabChange('dispersion')}
               >
-                Sector Quadrant
+                <span className="label-desktop">Sector Quadrant</span>
+                <span className="label-mobile">Sectors</span>
               </button>
               <button
                 type="button"
                 className={`tab-btn ${activeTab === 'survival' ? 'active' : ''}`}
                 onClick={() => handleTabChange('survival')}
               >
-                Pool Survival
+                <span className="label-desktop">Pool Cohorts</span>
+                <span className="label-mobile">Cohorts</span>
               </button>
               <button
                 type="button"
                 className={`tab-btn ${activeTab === 'onchain' ? 'active' : ''}`}
                 onClick={() => handleTabChange('onchain')}
               >
-                On-Chain Mint Audit
+                <span className="label-desktop">On-Chain Audit</span>
+                <span className="label-mobile">On-Chain</span>
               </button>
             </nav>
 
@@ -472,6 +671,51 @@ export function App() {
             </div>
           </div>
 
+          {/* Global Simulation / Verified Snapshot / Full Failure Banners */}
+          {dataset?.provenance === 'ERROR' && (
+            <div className="notice-banner" role="alert">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <AlertTriangle size={15} />
+                <span>
+                  <strong>Live API Sync Unavailable:</strong> {dataset.errorMessage}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button type="button" className="btn" onClick={() => runLiveSync(activeTab === 'dispersion')}>
+                  Retry Live Sync
+                </button>
+                <button type="button" className="btn btn-primary" onClick={handleLoadSnapshot}>
+                  Load Verified Captured Snapshot
+                </button>
+                <button type="button" className="btn btn-amber" onClick={() => handleEnterSimulation(simAlpha)}>
+                  Enter Deterministic Simulation
+                </button>
+              </div>
+            </div>
+          )}
+
+          {dataset?.provenance === 'SIMULATION' && (
+            <div className="notice-banner">
+              <span>
+                <strong>DETERMINISTIC SIMULATION ONLY:</strong> Viewing synthetic Pareto power-law model (α = {simAlpha.toFixed(2)}). Not live CoinGecko data.
+              </span>
+              <button type="button" className="btn btn-primary" onClick={() => runLiveSync(false)}>
+                Exit to Live CoinGecko Sync
+              </button>
+            </div>
+          )}
+
+          {dataset?.provenance === 'VERIFIED_SNAPSHOT' && (
+            <div className="notice-banner" style={{ background: '#EFF6FF', borderColor: '#93C5FD', color: '#1E3A8A' }}>
+              <span>
+                <strong>VERIFIED CAPTURED SNAPSHOT:</strong> Historical unmodified CoinGecko &amp; GeckoTerminal payload captured at {dataset.fetchedAtIso.replace('T', ' ').slice(0, 19)} UTC.
+              </span>
+              <button type="button" className="btn" onClick={() => runLiveSync(activeTab === 'dispersion')}>
+                Attempt Live Re-Sync
+              </button>
+            </div>
+          )}
+
           {/* Primary Focal Chart Sheet */}
           <article className="sheet">
             <div className="sheet-header">
@@ -481,32 +725,64 @@ export function App() {
               </div>
             </div>
 
+            <div className="methodology-strip tabular">{methodologyNote}</div>
+
+            {/* Panel-scoped partial warning (only shown when THIS tab's feed failed/throttled) */}
+            {dataset?.provenance !== 'ERROR' && scopedFeedError && (
+              <div className="notice-banner" role="status" style={{ marginBottom: '12px', padding: '9px 12px' }}>
+                <span>
+                  <strong>Feed Notice:</strong> {scopedFeedError}
+                </span>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={syncing}
+                    onClick={() => runLiveSync(activeTab === 'dispersion')}
+                  >
+                    Retry Feed
+                  </button>
+                  <button type="button" className="btn btn-primary" onClick={handleLoadSnapshot}>
+                    Load Verified Captured Snapshot
+                  </button>
+                </div>
+              </div>
+            )}
+
             {activeTab === 'lorenz' && (
               <>
                 <div className="kpi-strip">
                   <div className="kpi-cell">
                     <div className="kpi-label">Gini Coefficient</div>
-                    <div className="kpi-val tabular">{lorenzAnalysis.gini.toFixed(3)}</div>
+                    <div className="kpi-val tabular">
+                      {lorenzAnalysis.assetCount > 0 ? lorenzAnalysis.gini.toFixed(3) : '—'}
+                    </div>
                     <div className="kpi-hint">0.00 = equal · 1.00 = monopoly</div>
                   </div>
                   <div className="kpi-cell">
                     <div className="kpi-label">Top 10% Share</div>
-                    <div className="kpi-val tabular">{formatPct(lorenzAnalysis.top10Share)}</div>
+                    <div className="kpi-val tabular">
+                      {lorenzAnalysis.assetCount > 0 ? formatPct(lorenzAnalysis.top10Share) : '—'}
+                    </div>
                     <div className="kpi-hint tabular">
-                      Bottom 50%: {formatPct(lorenzAnalysis.bottom50Share)}
+                      Bottom 50%: {lorenzAnalysis.assetCount > 0 ? formatPct(lorenzAnalysis.bottom50Share) : '—'}
                     </div>
                   </div>
                   <div className="kpi-cell">
                     <div className="kpi-label">Nakamoto-50 Count</div>
                     <div className="kpi-val tabular">
-                      {lorenzAnalysis.nakamoto50Count} / {lorenzAnalysis.assetCount}
+                      {lorenzAnalysis.assetCount > 0
+                        ? `${lorenzAnalysis.nakamoto50Count} / ${lorenzAnalysis.assetCount}`
+                        : '—'}
                     </div>
                     <div className="kpi-hint">Assets driving 50% of total</div>
                   </div>
                   <div className="kpi-cell">
                     <div className="kpi-label">HHI Concentration</div>
                     <div className="kpi-val tabular">
-                      {Math.round(lorenzAnalysis.hhi).toLocaleString('en-US')}
+                      {lorenzAnalysis.assetCount > 0
+                        ? Math.round(lorenzAnalysis.hhi).toLocaleString('en-US')
+                        : '—'}
                     </div>
                     <div className="kpi-hint">Scale 0–10,000 (&gt;2,500 high)</div>
                   </div>
@@ -516,6 +792,7 @@ export function App() {
                   <LorenzChart
                     analysis={lorenzAnalysis}
                     metricLabel={lorenzMetric === 'volume' ? '24h Volume' : 'Market Cap'}
+                    selectedSymbol={selectedAsset?.symbol ?? null}
                     svgRef={svgRef}
                     onSelectAsset={(sym) => {
                       const hit = lorenzAssets.find((a) => a.symbol === sym);
@@ -524,7 +801,9 @@ export function App() {
                   />
                 ) : (
                   <div style={{ padding: '48px 16px', textAlign: 'center', color: 'var(--ink-muted)' }}>
-                    {syncing ? 'Fetching live Solana ecosystem markets from CoinGecko…' : 'No ecosystem data loaded yet. Use Sync Live or Load Verified Snapshot above.'}
+                    {syncing
+                      ? 'Fetching live Solana ecosystem markets from CoinGecko…'
+                      : 'No ecosystem data loaded yet. Use Sync Live or Load Verified Snapshot.'}
                   </div>
                 )}
               </>
@@ -537,10 +816,14 @@ export function App() {
                     <div className="kpi-cell" key={s.sector}>
                       <div className="kpi-label" style={{ color: s.color }}>{s.label}</div>
                       <div className="kpi-val tabular">
-                        {(s.medianTurnoverRatio * 100).toFixed(1)}%
+                        {s.count > 0 ? `${(s.medianTurnoverRatio * 100).toFixed(1)}%` : '—'}
                       </div>
                       <div className="kpi-hint tabular">
-                        Med Vol/FDV · n={s.count} · ρ={s.spearmanLogVolFdv.toFixed(2)}
+                        {s.count > 0
+                          ? `Med Vol/FDV · n=${s.count} · ρ=${s.spearmanLogVolFdv.toFixed(2)}`
+                          : dataset?.sourceStatus?.sectors === 'loading'
+                            ? 'Syncing sector…'
+                            : 'No data synced'}
                       </div>
                     </div>
                   ))}
@@ -553,6 +836,7 @@ export function App() {
                     globalMedianFdv={dispersion.globalMedianFdv}
                     globalMedianTurnover={dispersion.globalMedianTurnover}
                     activeSectors={activeSectors}
+                    selectedId={selectedPoint?.asset.id ?? null}
                     svgRef={svgRef}
                     onSelectPoint={(pt) => setSelectedPoint(pt)}
                   />
@@ -564,9 +848,14 @@ export function App() {
                         : 'Click "Sync All 4 Sectors" or load the verified snapshot to compare cross-sector efficiency.'}
                     </p>
                     {!syncing && (
-                      <button type="button" className="btn btn-primary" onClick={() => runLiveSync(true)}>
-                        Sync All 4 Sectors
-                      </button>
+                      <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <button type="button" className="btn btn-primary" onClick={() => runLiveSync(true)}>
+                          Sync All 4 Sectors
+                        </button>
+                        <button type="button" className="btn" onClick={handleLoadSnapshot}>
+                          Load Verified Captured Snapshot
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
@@ -579,9 +868,15 @@ export function App() {
                   {survivalCohorts.map((c) => (
                     <div className="kpi-cell" key={c.cohort}>
                       <div className="kpi-label">Age {c.label}</div>
-                      <div className="kpi-val tabular">{c.medianDepthTurnover.toFixed(2)}x</div>
+                      <div className="kpi-val tabular">
+                        {c.count > 0 ? `${c.medianDepthTurnover.toFixed(2)}x` : '—'}
+                      </div>
                       <div className="kpi-hint tabular">
-                        n={c.count} · Med Res {formatUsdCompact(c.medianReserveUsd)}
+                        {c.count > 0
+                          ? `n=${c.count} · Med Res ${formatUsdCompact(c.medianReserveUsd)}`
+                          : dataset?.sourceStatus?.pools === 'loading'
+                            ? 'Syncing pools…'
+                            : 'No cohort pools'}
                       </div>
                     </div>
                   ))}
@@ -591,12 +886,22 @@ export function App() {
                   <SurvivalChart
                     cohorts={survivalCohorts}
                     pools={enrichedPools}
+                    selectedAddress={selectedPool?.address ?? null}
                     svgRef={svgRef}
                     onSelectPool={(pool) => setSelectedPool(pool)}
                   />
                 ) : (
                   <div style={{ padding: '48px 16px', textAlign: 'center', color: 'var(--ink-muted)' }}>
-                    {syncing ? 'Loading Solana DEX pool cohorts from GeckoTerminal…' : 'No pool cohort data loaded yet.'}
+                    <p style={{ marginBottom: '12px' }}>
+                      {dataset?.sourceStatus?.pools === 'loading' || syncing
+                        ? 'Loading Solana DEX pool cohorts from GeckoTerminal…'
+                        : 'Pool feed unavailable from this origin. Retry or load the verified captured snapshot.'}
+                    </p>
+                    {!syncing && (
+                      <button type="button" className="btn btn-primary" onClick={handleLoadSnapshot}>
+                        Load Verified Captured Snapshot
+                      </button>
+                    )}
                   </div>
                 )}
               </>
@@ -608,7 +913,9 @@ export function App() {
                 coingeckoApiKey={settings.coingeckoApiKey}
                 requestedMint={requestedMint}
                 pools={enrichedPools}
+                ecosystemAssets={dataset?.ecosystem ?? []}
                 svgRef={svgRef}
+                onOpenSettings={() => setSettingsOpen(true)}
               />
             )}
 
@@ -618,148 +925,62 @@ export function App() {
             </footer>
           </article>
 
-          {/* Searchable Ledger Table below chart */}
-          {activeTab !== 'onchain' && (
-            <section className="sheet" aria-label="Underlying Cohort Ledger">
-              <div className="ledger-controls">
-                <strong style={{ fontSize: '13.5px' }}>
-                  {activeTab === 'lorenz'
-                    ? 'Ranked Ecosystem Constituent Ledger'
-                    : activeTab === 'dispersion'
-                      ? 'Cross-Sector Turnover & Float Ledger'
-                      : 'Solana DEX Pool Microstructure Ledger'}
-                </strong>
-                <input
-                  type="search"
-                  className="input-well"
-                  placeholder="Filter by ticker, name, or DEX…"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  style={{ width: '220px' }}
-                />
-              </div>
+          {/* Reusable Sortable & CSV-Exportable Long-Tail Ledger */}
+          {activeTab === 'lorenz' && (
+            <SortableLedger
+              title="Ranked Ecosystem Constituent Ledger"
+              sampleLabel={excludeStablecoins ? 'Excl. stablecoins' : 'Incl. stablecoins'}
+              rows={filteredLedgerAssets}
+              rowKey={(a) => a.id}
+              columns={lorenzColumns}
+              defaultSortKey={lorenzMetric === 'volume' ? 'vol' : 'mcap'}
+              defaultSortDir="desc"
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              selectedKey={selectedAsset?.id ?? null}
+              onSelectRow={(a) => setSelectedAsset(a)}
+              csvFilename={`longtail-atlas-lorenz-${lorenzMetric}.csv`}
+              provenanceLine={provenanceLabel}
+              emptyMessage={syncing ? 'Loading Solana ecosystem assets…' : 'No matching assets.'}
+            />
+          )}
 
-              <div className="table-scroll">
-                {activeTab === 'lorenz' && (
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Rank</th>
-                        <th>Asset</th>
-                        <th className="num-right">Price</th>
-                        <th className="num-right">24h Move</th>
-                        <th className="num-right">Market Cap</th>
-                        <th className="num-right">24h Volume</th>
-                        <th className="num-right">Vol / MC</th>
-                      </tr>
-                    </thead>
-                    <tbody className="tabular">
-                      {filteredLedgerAssets.map((a, i) => (
-                        <tr
-                          key={a.id}
-                          className={selectedAsset?.id === a.id ? 'selected' : ''}
-                          onClick={() => setSelectedAsset(a)}
-                        >
-                          <td className="mono">#{i + 1}</td>
-                          <td>
-                            <strong>{a.symbol.toUpperCase()}</strong>{' '}
-                            <span style={{ color: 'var(--ink-muted)' }}>{a.name}</span>
-                          </td>
-                          <td className="num-right">${a.priceUsd < 0.01 ? a.priceUsd.toFixed(6) : a.priceUsd.toFixed(3)}</td>
-                          <td
-                            className="num-right"
-                            style={{ color: a.priceChange24hPct >= 0 ? 'var(--accent-atlas)' : 'var(--accent-amber)' }}
-                          >
-                            {a.priceChange24hPct >= 0 ? '+' : ''}
-                            {a.priceChange24hPct.toFixed(2)}%
-                          </td>
-                          <td className="num-right">{formatUsdCompact(a.marketCapUsd)}</td>
-                          <td className="num-right">{formatUsdCompact(a.volume24hUsd)}</td>
-                          <td className="num-right">
-                            {a.marketCapUsd > 0 ? `${((a.volume24hUsd / a.marketCapUsd) * 100).toFixed(1)}%` : '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
+          {activeTab === 'dispersion' && (
+            <SortableLedger
+              title="Cross-Sector Turnover & Float Ledger"
+              sampleLabel={`${Object.values(activeSectors).filter(Boolean).length} active sectors`}
+              rows={filteredDispersion}
+              rowKey={(p) => `${p.sector}-${p.asset.id}`}
+              columns={dispersionColumns}
+              defaultSortKey="turnover"
+              defaultSortDir="desc"
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              selectedKey={selectedPoint ? `${selectedPoint.sector}-${selectedPoint.asset.id}` : null}
+              onSelectRow={(p) => setSelectedPoint(p)}
+              csvFilename="longtail-atlas-sector-dispersion.csv"
+              provenanceLine={provenanceLabel}
+              emptyMessage={syncing ? 'Syncing cross-sector datasets…' : 'No matching sector assets.'}
+            />
+          )}
 
-                {activeTab === 'dispersion' && (
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Asset</th>
-                        <th>Sector</th>
-                        <th>Quadrant</th>
-                        <th className="num-right">FDV</th>
-                        <th className="num-right">24h Volume</th>
-                        <th className="num-right">Vol / FDV</th>
-                        <th className="num-right">Float %</th>
-                      </tr>
-                    </thead>
-                    <tbody className="tabular">
-                      {filteredDispersion.map((p) => (
-                        <tr
-                          key={`${p.sector}-${p.asset.id}`}
-                          className={selectedPoint?.asset.id === p.asset.id ? 'selected' : ''}
-                          onClick={() => setSelectedPoint(p)}
-                        >
-                          <td>
-                            <strong>{p.asset.symbol.toUpperCase()}</strong>{' '}
-                            <span style={{ color: 'var(--ink-muted)' }}>{p.asset.name}</span>
-                          </td>
-                          <td>
-                            <span className="sector-badge" style={{ color: SECTOR_META[p.sector].color }}>
-                              {SECTOR_META[p.sector].label}
-                            </span>
-                          </td>
-                          <td>{p.quadrant}</td>
-                          <td className="num-right">{formatUsdCompact(p.asset.fdvUsd)}</td>
-                          <td className="num-right">{formatUsdCompact(p.asset.volume24hUsd)}</td>
-                          <td className="num-right">{(p.turnoverRatio * 100).toFixed(2)}%</td>
-                          <td className="num-right">
-                            {p.floatRatio != null ? `${(p.floatRatio * 100).toFixed(1)}%` : '—'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-
-                {activeTab === 'survival' && (
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Pool</th>
-                        <th>DEX</th>
-                        <th className="num-right">Age</th>
-                        <th className="num-right">Reserve</th>
-                        <th className="num-right">24h Volume</th>
-                        <th className="num-right">Depth Turn</th>
-                        <th className="num-right">Unique / Tx</th>
-                      </tr>
-                    </thead>
-                    <tbody className="tabular">
-                      {filteredPools.map((p) => (
-                        <tr
-                          key={p.address}
-                          className={selectedPool?.address === p.address ? 'selected' : ''}
-                          onClick={() => setSelectedPool(p)}
-                        >
-                          <td><strong>{p.name}</strong></td>
-                          <td>{p.dexName}</td>
-                          <td className="num-right">{p.ageDays.toFixed(1)}d</td>
-                          <td className="num-right">{formatUsdCompact(p.reserveUsd)}</td>
-                          <td className="num-right">{formatUsdCompact(p.volume24hUsd)}</td>
-                          <td className="num-right">{p.depthTurnover.toFixed(2)}x</td>
-                          <td className="num-right">{(p.traderUniqueness * 100).toFixed(1)}%</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </section>
+          {activeTab === 'survival' && (
+            <SortableLedger
+              title="Solana DEX Pool Age-Cohort Ledger"
+              sampleLabel="GeckoTerminal Solana pools"
+              rows={filteredPools}
+              rowKey={(p) => p.address}
+              columns={poolColumns}
+              defaultSortKey="vol"
+              defaultSortDir="desc"
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              selectedKey={selectedPool?.address ?? null}
+              onSelectRow={(p) => setSelectedPool(p)}
+              csvFilename="longtail-atlas-pool-cohorts.csv"
+              provenanceLine={provenanceLabel}
+              emptyMessage={syncing ? 'Loading Solana DEX pools…' : 'No pool cohort data loaded.'}
+            />
           )}
         </section>
 
@@ -779,15 +1000,26 @@ export function App() {
               [activeTab]: { ...prev[activeTab], thesis: val },
             }))
           }
+          methodologyNote={methodologyNote}
           provenanceLine={provenanceLabel}
           svgRef={svgRef}
           lorenz={lorenzAnalysis}
           sectors={dispersion.summaries}
           cohorts={survivalCohorts}
+          pools={dataset?.pools ?? []}
+          topAssets={quickTopAssets}
           excludeStablecoins={excludeStablecoins}
           selectedAsset={selectedAsset}
           selectedPoint={selectedPoint}
           selectedPool={selectedPool}
+          onSelectQuickAsset={(asset) => {
+            if (activeTab === 'dispersion') {
+              const hit = dispersion.allPoints.find((p) => p.asset.id === asset.id);
+              if (hit) setSelectedPoint(hit);
+            } else {
+              setSelectedAsset(asset);
+            }
+          }}
           onJumpToMintAudit={(mint) => {
             if (mint) setRequestedMint(mint);
             setActiveTab('onchain');
