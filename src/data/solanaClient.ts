@@ -4,7 +4,35 @@ import { enqueueCoingeckoRequest } from './requestQueue';
 export const DEFAULT_SOLANA_RPC =
   import.meta.env.VITE_SOLANA_RPC_URL || 'https://solana-rpc.publicnode.com';
 
+const MINT_INFO_STORAGE_PREFIX = 'longtail_atlas_mint_info_v1_';
 const MINT_INFO_CACHE = new Map<string, SplMintInspection['holderInfo']>();
+
+function readPersistedMintInfo(mint: string): SplMintInspection['holderInfo'] | null {
+  const mem = MINT_INFO_CACHE.get(mint);
+  if (mem) return mem;
+  try {
+    const raw = localStorage.getItem(MINT_INFO_STORAGE_PREFIX + mint);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt: number; info: SplMintInspection['holderInfo'] };
+    if (Date.now() - parsed.savedAt > 15 * 60 * 1000) return null;
+    MINT_INFO_CACHE.set(mint, parsed.info);
+    return parsed.info;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedMintInfo(mint: string, info: SplMintInspection['holderInfo']) {
+  MINT_INFO_CACHE.set(mint, info);
+  try {
+    localStorage.setItem(
+      MINT_INFO_STORAGE_PREFIX + mint,
+      JSON.stringify({ savedAt: Date.now(), info }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface SolanaTelemetry {
   rpcUrl: string;
@@ -131,7 +159,7 @@ export async function inspectSplMint(
   const supplyRaw = parsedInfo.supply ?? '0';
   const supplyUi = Number(supplyRaw) / Math.pow(10, decimals);
 
-  let holderInfo: SplMintInspection['holderInfo'] = MINT_INFO_CACHE.get(trimmed) ?? null;
+  let holderInfo: SplMintInspection['holderInfo'] = readPersistedMintInfo(trimmed);
   let holderSourceError: string | undefined;
 
   if (!holderInfo) {
@@ -197,7 +225,7 @@ export async function inspectSplMint(
             bracketGiniLowerBound,
             lastUpdated: attr.holders?.last_updated ?? undefined,
           };
-          MINT_INFO_CACHE.set(trimmed, holderInfo);
+          writePersistedMintInfo(trimmed, holderInfo);
         }
       }
     } catch {

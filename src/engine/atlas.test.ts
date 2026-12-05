@@ -229,5 +229,17 @@ describe('On-Chain SPL Mint Concentration & Story Export Engine', () => {
       excludeStablecoins: true,
     });
     expect(thread).toContain('Data by CoinGecko API');
+
+    const squareSvg = buildPublicationSvgWrapper({
+      chartSvgInner: '<rect width="10" height="10" />',
+      viewBoxWidth: 760,
+      viewBoxHeight: 420,
+      headline: 'Stocks & DeFi <Test>',
+      subtitle: 'Escaped & Verified',
+      provenanceLine: 'LIVE',
+      cardAspect: '1:1',
+    });
+    expect(squareSvg).toContain('width="1200" height="1200"');
+    expect(squareSvg).toContain('&lt;Test&gt;');
   });
 });

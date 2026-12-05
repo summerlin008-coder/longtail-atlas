@@ -105,13 +105,6 @@ export function buildPublicationSvgWrapper(params: {
   const headerH = 126;
   const footerH = 62;
   const availW = outW - padX * 2;
-  const availH = outH - headerH - footerH - 24;
-
-  const scale = Math.min(availW / params.viewBoxWidth, availH / params.viewBoxHeight);
-  const drawW = params.viewBoxWidth * scale;
-  const drawH = params.viewBoxHeight * scale;
-  const offsetX = padX + (availW - drawW) / 2;
-  const offsetY = headerH + (availH - drawH) / 2;
 
   const esc = (s: string) =>
     s
@@ -120,14 +113,35 @@ export function buildPublicationSvgWrapper(params: {
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
 
+  const wrapText = (txt: string, maxChars: number): [string, string?] => {
+    const clean = txt.trim();
+    if (clean.length <= maxChars) return [clean];
+    const cut = clean.lastIndexOf(' ', maxChars);
+    const idx = cut > maxChars * 0.5 ? cut : maxChars;
+    const line1 = clean.slice(0, idx).trim();
+    const rest = clean.slice(idx).trim();
+    const line2 = rest.length > maxChars ? rest.slice(0, maxChars - 1).trimEnd() + '…' : rest;
+    return [line1, line2];
+  };
+
+  const [sub1, sub2] = wrapText(params.subtitle, 96);
+  const effectiveHeaderH = sub2 ? 140 : headerH;
+  const effAvailH = outH - effectiveHeaderH - footerH - 20;
+  const effScale = Math.min(availW / params.viewBoxWidth, effAvailH / params.viewBoxHeight);
+  const effDrawW = params.viewBoxWidth * effScale;
+  const effDrawH = params.viewBoxHeight * effScale;
+  const effOffsetX = padX + (availW - effDrawW) / 2;
+  const effOffsetY = effectiveHeaderH + (effAvailH - effDrawH) / 2;
+
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="0 0 ${outW} ${outH}">
   <rect width="${outW}" height="${outH}" fill="#FFFFFF"/>
   <rect x="0" y="0" width="${outW}" height="6" fill="#0E7C66"/>
-  <text x="${padX}" y="54" font-family="Newsreader, Georgia, serif" font-size="32" font-weight="700" fill="#0F172A">${esc(params.headline.slice(0, 72))}</text>
-  <text x="${padX}" y="86" font-family="Inter, system-ui, sans-serif" font-size="16" fill="#526072">${esc(params.subtitle.slice(0, 108))}</text>
-  <line x1="${padX}" y1="108" x2="${outW - padX}" y2="108" stroke="#D8E0E8" stroke-width="1"/>
+  <text x="${padX}" y="52" font-family="Newsreader, Georgia, serif" font-size="31" font-weight="700" fill="#0F172A">${esc(params.headline.slice(0, 74))}</text>
+  <text x="${padX}" y="82" font-family="Inter, system-ui, sans-serif" font-size="15.5" fill="#526072">${esc(sub1)}</text>
+  ${sub2 ? `<text x="${padX}" y="103" font-family="Inter, system-ui, sans-serif" font-size="15.5" fill="#526072">${esc(sub2)}</text>` : ''}
+  <line x1="${padX}" y1="${effectiveHeaderH - 16}" x2="${outW - padX}" y2="${effectiveHeaderH - 16}" stroke="#D8E0E8" stroke-width="1"/>
 
-  <g transform="translate(${offsetX.toFixed(1)}, ${offsetY.toFixed(1)}) scale(${scale.toFixed(4)})">
+  <g transform="translate(${effOffsetX.toFixed(1)}, ${effOffsetY.toFixed(1)}) scale(${effScale.toFixed(4)})">
     ${params.chartSvgInner}
   </g>
 

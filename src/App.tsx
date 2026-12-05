@@ -99,7 +99,12 @@ export function App() {
     setSyncProgress('Connecting to CoinGecko API & Solana RPC…');
     try {
       const [marketRes, solRes] = await Promise.all([
-        syncLiveMarketData(customSettings, includeAllSectors, (msg) => setSyncProgress(msg)),
+        syncLiveMarketData(
+          customSettings,
+          includeAllSectors,
+          (msg) => setSyncProgress(msg),
+          (partial) => setDataset(partial),
+        ),
         fetchSolanaTelemetry(customSettings.solanaRpcUrl).catch(() => null),
       ]);
       setDataset(marketRes);
@@ -315,6 +320,29 @@ export function App() {
               </div>
             </div>
           )}
+
+          {dataset?.provenance !== 'ERROR' &&
+            dataset?.partialErrors &&
+            dataset.partialErrors.length > 0 && (
+              <div className="notice-banner" role="status">
+                <span>
+                  <strong>Partial Rate Limit Notice:</strong> {dataset.partialErrors[0]}
+                </span>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={syncing}
+                    onClick={() => runLiveSync(activeTab === 'dispersion')}
+                  >
+                    Retry Missing Feeds
+                  </button>
+                  <button type="button" className="btn btn-primary" onClick={handleLoadSnapshot}>
+                    Load Verified Captured Snapshot
+                  </button>
+                </div>
+              </div>
+            )}
 
           {dataset?.provenance === 'SIMULATION' && (
             <div className="notice-banner">
@@ -579,6 +607,7 @@ export function App() {
                 solanaRpcUrl={settings.solanaRpcUrl}
                 coingeckoApiKey={settings.coingeckoApiKey}
                 requestedMint={requestedMint}
+                pools={enrichedPools}
                 svgRef={svgRef}
               />
             )}

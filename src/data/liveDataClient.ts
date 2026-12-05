@@ -169,6 +169,7 @@ export async function syncLiveMarketData(
   settings: ApiSettings,
   includeAllSectors: boolean,
   onProgress?: (msg: string) => void,
+  onPartialUpdate?: (partial: AtlasDataset) => void,
 ): Promise<AtlasDataset> {
   const { base, headers } = buildCgHeaders(settings);
   const hasKey = Boolean(settings.coingeckoApiKey.trim());
@@ -201,7 +202,7 @@ export async function syncLiveMarketData(
   let freshPoolsCount = 0;
   let freshSectorCount = 0;
 
-  if (!includeAllSectors || payload.ecosystem.length === 0) {
+  if (!includeAllSectors) {
     onProgress?.('Fetching CoinGecko Solana ecosystem markets…');
     try {
       const eco = await fetchJsonStrict<CoinGeckoMarketRow[]>(
@@ -214,9 +215,7 @@ export async function syncLiveMarketData(
     } catch (e) {
       partialErrors.push(`CoinGecko solana-ecosystem: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }
 
-  if (!includeAllSectors || payload.pools.length === 0) {
     const gtHeaders: Record<string, string> = { Accept: 'application/json' };
     if (hasKey && settings.coingeckoTier === 'pro') {
       gtHeaders['x-cg-pro-api-key'] = settings.coingeckoApiKey.trim();
@@ -259,6 +258,7 @@ export async function syncLiveMarketData(
         );
         payload.sectors[key] = rows;
         freshSectorCount += rows.length;
+        onPartialUpdate?.(materializePayload(payload, 'LIVE_API', partialErrors));
       } catch (e) {
         partialErrors.push(`CoinGecko ${slug}: ${e instanceof Error ? e.message : String(e)}`);
       }

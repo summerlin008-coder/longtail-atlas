@@ -40,7 +40,6 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
     const cPath = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`).join(' ');
     const aPath = `${cPath} L ${xPx(1).toFixed(1)} ${yPx(0).toFixed(1)} Z`;
     const dPath = `M ${xPx(0).toFixed(1)} ${yPx(0).toFixed(1)} L ${xPx(1).toFixed(1)} ${yPx(1).toFixed(1)}`;
-    // Top 3 largest drivers at the upper tail (ranked 1..3)
     const leaders = pts.slice(-3).reverse();
     return { curvePath: cPath, areaPath: aPath, diagonalPath: dPath, topOutliers: leaders };
   }, [analysis.points]);
@@ -139,7 +138,7 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
           <path d={curvePath} fill="none" stroke="#0E7C66" strokeWidth={2.6} strokeLinejoin="round" />
         )}
 
-        {/* Palma / Top-10% Callout */}
+        {/* Top-10% vertical cutoff marker + clean upper-left callout box (zero curve overlap) */}
         {analysis.points.length >= 5 && (
           <g>
             <line
@@ -151,52 +150,62 @@ export const LorenzChart: React.FC<LorenzChartProps> = ({
               strokeWidth={1}
               strokeDasharray="3 3"
             />
-            <circle cx={top10X} cy={top10Y} r={4} fill="#B45309" />
+            <circle cx={top10X} cy={top10Y} r={4.5} fill="#B45309" stroke="#FFFFFF" strokeWidth={1.2} />
+
+            {/* Clean editorial summary inset in open upper-left space */}
             <rect
-              x={Math.max(pad.left + 8, top10X - 246)}
-              y={Math.max(pad.top + 8, top10Y - 36)}
-              width={236}
-              height={26}
-              rx={3}
+              x={pad.left + 14}
+              y={pad.top + 10}
+              width={254}
+              height={topOutliers.length > 0 ? 52 + topOutliers.length * 16 : 44}
+              rx={4}
+              fill="#FFFFFF"
+              fillOpacity={0.94}
+              stroke="#D8E0E8"
+            />
+            <rect
+              x={pad.left + 14}
+              y={pad.top + 10}
+              width={254}
+              height={24}
+              rx={4}
               fill="#FFFBEB"
-              stroke="#F59E0B"
             />
             <text
-              x={Math.max(pad.left + 126, top10X - 128)}
-              y={Math.max(pad.top + 25, top10Y - 19)}
-              textAnchor="middle"
+              x={pad.left + 24}
+              y={pad.top + 26}
               fontFamily="Inter, sans-serif"
               fontSize="11"
-              fontWeight="600"
+              fontWeight="700"
               fill="#92400E"
             >
               {`Top 10% hold ${formatPct(analysis.top10Share)} · Palma ${palmaStr}`}
             </text>
-          </g>
-        )}
-
-        {/* Editorial inline callouts for top 3 individual assets at right ascent */}
-        {topOutliers.map((pt, i) => {
-          const cx = xPx(pt.popShare);
-          const cy = yPx(pt.metricShare);
-          const labelY = Math.min(H - pad.bottom - 14, cy + 16 + i * 16);
-          return (
-            <g key={`leader-${pt.symbol}`}>
-              <line x1={cx} y1={cy} x2={cx - 24} y2={labelY - 3} stroke="#64748B" strokeWidth={0.9} />
+            <text
+              x={pad.left + 24}
+              y={pad.top + 48}
+              fontFamily="Inter, sans-serif"
+              fontSize="10.5"
+              fontWeight="600"
+              fill="#526072"
+            >
+              {`Largest ${metricLabel} drivers (right ascent):`}
+            </text>
+            {topOutliers.map((pt, idx) => (
               <text
-                x={cx - 28}
-                y={labelY}
-                textAnchor="end"
+                key={`inset-${pt.symbol}`}
+                x={pad.left + 24}
+                y={pad.top + 64 + idx * 16}
                 fontFamily="JetBrains Mono, monospace"
                 fontSize="10.5"
                 fontWeight="600"
                 fill="#0F172A"
               >
-                {`${pt.symbol.toUpperCase()} (${formatUsdCompact(pt.value)})`}
+                {`#${pt.rank} ${pt.symbol.toUpperCase()} — ${formatUsdCompact(pt.value)}`}
               </text>
-            </g>
-          );
-        })}
+            ))}
+          </g>
+        )}
 
         {analysis.points.map((pt, idx) => (
           <circle
