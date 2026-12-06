@@ -2,6 +2,8 @@
 
 **Interactive Data Journalism & Solana Market Structure Atlas Studio** built for **Superteam Earn — Long Tail Hackathon (Track 1: Analytics, Data & Media)**, powered by **Data by CoinGecko API**, **GeckoTerminal API**, and **Solana Mainnet RPC**.
 
+**Live Demo:** [summerlin008-coder.github.io/longtail-atlas](https://summerlin008-coder.github.io/longtail-atlas/) · **Demo Video (`01:36`):** [youtu.be/EAZgduuiPjA](https://youtu.be/EAZgduuiPjA)
+
 LongTail Atlas equips crypto researchers, macro analysts, and media creators with quantitative concentration cartography, cross-sector turnover dispersion analysis, DEX pool survival diagnostics, on-chain SPL mint governance audits, and one-click editorial PNG/SVG story card exports.
 
 ![Lorenz & Gini Market Concentration Atlas](docs/screenshots/lorenz-atlas.png)
